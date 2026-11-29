@@ -1,0 +1,176 @@
+{
+  "schema": "fixslop.report/v1",
+  "tool_version": "0.1.0",
+  "input": {
+    "name": "input.mp4",
+    "sha256": "c80a8d0e5ad01b3fccecff83899057f6770380feb07d0ade03856940f2b90604",
+    "frames": 120,
+    "fps": 24.0,
+    "width": 320,
+    "height": 180,
+    "has_audio": true
+  },
+  "warnings": [],
+  "shots": [
+    {
+      "start_frame": 0,
+      "end_frame": 60
+    },
+    {
+      "start_frame": 60,
+      "end_frame": 120
+    }
+  ],
+  "policy": {
+    "auto_fix_min_confidence": 0.8,
+    "default_mode": "diagnose_only",
+    "paid_models_called": false
+  },
+  "findings": [
+    {
+      "id": "F001",
+      "defect": "audio_offset",
+      "start_frame": 0,
+      "end_frame": 120,
+      "start_seconds": 0.0,
+      "end_seconds": 5.0,
+      "confidence": 0.7,
+      "status": "needs_confirmation",
+      "proposed_repair": "audio_shift",
+      "repair_level": 1,
+      "alternatives": [],
+      "estimated_credits": 0,
+      "evidence": {
+        "lag_frames": 5,
+        "offset_ms": 208.3,
+        "peak_corr": 0.833,
+        "second_peak": 0.364,
+        "zero_lag_corr": 0.154,
+        "audio_events": 8,
+        "visual_events": 5,
+        "why_confirm": "few sync events"
+      },
+      "params": {
+        "offset_seconds": 0.2083
+      }
+    },
+    {
+      "id": "F002",
+      "defect": "glitch_frames",
+      "start_frame": 18,
+      "end_frame": 19,
+      "start_seconds": 0.75,
+      "end_seconds": 0.792,
+      "confidence": 1.0,
+      "status": "safe_to_fix",
+      "proposed_repair": "interpolate",
+      "repair_level": 1,
+      "alternatives": [
+        "cut"
+      ],
+      "estimated_credits": 0,
+      "evidence": {
+        "return_similarity": 0.969,
+        "return_closeness": 0.87,
+        "spike_ratio": 15.83
+      },
+      "params": {}
+    },
+    {
+      "id": "F003",
+      "defect": "flicker",
+      "start_frame": 32,
+      "end_frame": 52,
+      "start_seconds": 1.333,
+      "end_seconds": 2.167,
+      "confidence": 1.0,
+      "status": "safe_to_fix",
+      "proposed_repair": "deflicker",
+      "repair_level": 1,
+      "alternatives": [],
+      "estimated_credits": 0,
+      "evidence": {
+        "luma_rms": 12.78,
+        "sign_changes": 19,
+        "gain_explained": 0.921
+      },
+      "params": {
+        "targets": [
+          122.527,
+          122.537,
+          122.537,
+          122.537,
+          122.312,
+          122.274,
+          122.312,
+          122.393,
+          122.455,
+          122.693,
+          122.824,
+          122.824,
+          122.824,
+          122.824,
+          122.856,
+          123.131,
+          123.131,
+          123.131,
+          123.131,
+          123.131
+        ]
+      }
+    },
+    {
+      "id": "F004",
+      "defect": "color_jump",
+      "start_frame": 72,
+      "end_frame": 92,
+      "start_seconds": 3.0,
+      "end_seconds": 3.833,
+      "confidence": 0.94,
+      "status": "safe_to_fix",
+      "proposed_repair": "color_match",
+      "repair_level": 1,
+      "alternatives": [],
+      "estimated_credits": 0,
+      "evidence": {
+        "delta_yuv": [
+          2.01,
+          8.39,
+          -8.02
+        ],
+        "structure_similarity": 0.993,
+        "returns_to_original": true
+      },
+      "params": {}
+    },
+    {
+      "id": "F005",
+      "defect": "dropped_frames",
+      "start_frame": 104,
+      "end_frame": 106,
+      "start_seconds": 4.333,
+      "end_seconds": 4.417,
+      "confidence": 0.88,
+      "status": "safe_to_fix",
+      "proposed_repair": "interpolate",
+      "repair_level": 1,
+      "alternatives": [
+        "cut"
+      ],
+      "estimated_credits": 0,
+      "evidence": {
+        "local_motion": 1.481,
+        "repeat_diff": 0.029,
+        "catch_up_ratio": 2.56,
+        "low_motion_cadence": 0.034
+      },
+      "params": {}
+    }
+  ],
+  "summary": {
+    "total": 5,
+    "safe_to_fix": 4,
+    "needs_confirmation": 1,
+    "estimated_credits": 0
+  }
+}

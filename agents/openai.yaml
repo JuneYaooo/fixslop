@@ -1,0 +1,5 @@
+interface:
+  display_name: "FixSlop"
+  short_description: "Rescue flawed AI video takes — stop re-rolling, pinpoint the frame, and patch what broke"
+  brand_color: "#16825D"
+  default_prompt: "Use $fixslop to check this AI-generated video: show me what is broken, where, and a best-result-first repair menu for each problem. Keep captions and music intact and change nothing until I choose."

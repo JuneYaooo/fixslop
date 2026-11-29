@@ -1,0 +1,185 @@
+{
+  "data": "SYNTHETIC self-generated clips with injected defects. Not real AI video.",
+  "cases": 91,
+  "reported": {
+    "precision": 0.6897,
+    "precision_ci95": [
+      0.562,
+      0.7938
+    ],
+    "recall": 0.8333,
+    "recall_ci95": [
+      0.7042,
+      0.913
+    ],
+    "tp": 40,
+    "fp": 18,
+    "labels": 48,
+    "labels_found": 40
+  },
+  "safe_to_fix": {
+    "precision": 1.0,
+    "precision_ci95": [
+      0.8794,
+      1.0
+    ],
+    "recall": 0.5833,
+    "recall_ci95": [
+      0.4428,
+      0.7115
+    ],
+    "tp": 28,
+    "fp": 0,
+    "labels_found": 28
+  },
+  "clean_controls": {
+    "clips": 27,
+    "clips_with_any_finding": 1,
+    "clips_with_safe_finding": 0,
+    "false_findings": 1
+  },
+  "hard_negatives": {
+    "clips": 16,
+    "clips_flagged_for_confirmation": 12,
+    "clips_auto_fixable_critical": 0,
+    "critical_case_ids": []
+  },
+  "preservation": {
+    "untouched_frames_compared": 3064,
+    "untouched_frames_identical": 3064,
+    "rate": 1.0,
+    "scope": "lossless master vs decoded input, outside repaired ranges"
+  },
+  "repair": {
+    "clips_repaired": 28,
+    "clips_with_reverted_repair": 0,
+    "frame_repairs_scored": 24,
+    "frame_repairs_closer_to_clean": 24,
+    "median_psnr_to_clean_before": 21.54,
+    "median_psnr_to_clean_after": 42.04,
+    "audio_repairs": 4,
+    "audio_max_abs_error_ms": 55.0
+  },
+  "by_defect": {
+    "audio_offset": {
+      "cases": 6,
+      "tp_all": 6,
+      "fp_all": 0,
+      "tp_safe": 4,
+      "fp_safe": 0,
+      "labels": 6,
+      "labels_found": 6,
+      "labels_found_safe": 4,
+      "repaired": 4,
+      "reported_recall": 1.0,
+      "safe_recall": 0.6667,
+      "reported_precision": 1.0
+    },
+    "color_jump": {
+      "cases": 6,
+      "tp_all": 4,
+      "fp_all": 2,
+      "tp_safe": 4,
+      "fp_safe": 0,
+      "labels": 6,
+      "labels_found": 4,
+      "labels_found_safe": 4,
+      "repaired": 4,
+      "reported_recall": 0.6667,
+      "safe_recall": 0.6667,
+      "reported_precision": 0.6667
+    },
+    "dropped": {
+      "cases": 6,
+      "tp_all": 2,
+      "fp_all": 0,
+      "tp_safe": 1,
+      "fp_safe": 0,
+      "labels": 6,
+      "labels_found": 2,
+      "labels_found_safe": 1,
+      "repaired": 1,
+      "reported_recall": 0.3333,
+      "safe_recall": 0.1667,
+      "reported_precision": 1.0
+    },
+    "flicker": {
+      "cases": 6,
+      "tp_all": 6,
+      "fp_all": 1,
+      "tp_safe": 6,
+      "fp_safe": 0,
+      "labels": 6,
+      "labels_found": 6,
+      "labels_found_safe": 6,
+      "repaired": 6,
+      "reported_recall": 1.0,
+      "safe_recall": 1.0,
+      "reported_precision": 0.8571
+    },
+    "glitch_black": {
+      "cases": 6,
+      "tp_all": 6,
+      "fp_all": 0,
+      "tp_safe": 0,
+      "fp_safe": 0,
+      "labels": 6,
+      "labels_found": 6,
+      "labels_found_safe": 0,
+      "reported_recall": 1.0,
+      "safe_recall": 0.0,
+      "reported_precision": 1.0
+    },
+    "glitch_long": {
+      "cases": 6,
+      "tp_all": 6,
+      "fp_all": 0,
+      "tp_safe": 4,
+      "fp_safe": 0,
+      "labels": 6,
+      "labels_found": 6,
+      "labels_found_safe": 4,
+      "repaired": 4,
+      "reported_recall": 1.0,
+      "safe_recall": 0.6667,
+      "reported_precision": 1.0
+    },
+    "glitch_noise": {
+      "cases": 6,
+      "tp_all": 5,
+      "fp_all": 1,
+      "tp_safe": 4,
+      "fp_safe": 0,
+      "labels": 6,
+      "labels_found": 5,
+      "labels_found_safe": 4,
+      "repaired": 4,
+      "reported_recall": 0.8333,
+      "safe_recall": 0.6667,
+      "reported_precision": 0.8333
+    },
+    "glitch_shift": {
+      "cases": 6,
+      "tp_all": 5,
+      "fp_all": 0,
+      "tp_safe": 5,
+      "fp_safe": 0,
+      "labels": 6,
+      "labels_found": 5,
+      "labels_found_safe": 5,
+      "repaired": 5,
+      "reported_recall": 0.8333,
+      "safe_recall": 0.8333,
+      "reported_precision": 1.0
+    }
+  },
+  "run": {
+    "split": "holdout2",
+    "tool_version": "0.1.0",
+    "python": "3.12.9",
+    "numpy": "2.5.5",
+    "ffmpeg": "ffmpeg version 7.1.1 Copyright (c) 2000-2025 the FFmpeg developers",
+    "platform": "macOS-26.2-arm64-arm-64bit",
+    "clip": "320x180 24fps 5s H.264 CRF18"
+  }
+}

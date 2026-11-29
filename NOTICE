@@ -1,0 +1,57 @@
+FixSlop
+Copyright 2026 JuneYaooo
+
+This project is licensed under the Creative Commons Attribution-NonCommercial-NoDerivatives 4.0 International License (CC BY-NC-ND 4.0); see LICENSE.
+
+No third-party source code, model weights, fonts, music or footage are bundled.
+Demo clips are self-generated synthetic fixtures.
+
+FixSlop calls a user-installed FFmpeg as an external program (including its
+minterpolate filter and libx264 encoder). FFmpeg is licensed under LGPL/GPL
+depending on the build and is not distributed with this project.
+
+Ideas were reimplemented independently, with credit to:
+- PySceneDetect (BSD-3-Clause): rolling-average adaptive cut detection idea.
+- win4r/video-director (MIT): idea of checking single-frame flashes by comparing
+  a frame with both neighbors, and measuring a render before delivery.
+- VBench (Apache-2.0): decomposing video quality into separate dimensions.
+- SyncNet (MIT code): framing A/V sync as an offset search over a lag window.
+  No SyncNet code or weights are used.
+- cutagent (MIT): declarative edit list, validate before render, errors that
+  suggest a fix. Reimplemented as `fixslop check`.
+
+Optional tools the user installs separately and FixSlop calls as programs
+(not bundled, no code copied):
+- Apple Vision framework (macOS system framework), via a small Swift helper
+  compiled locally from fixslop/native/vision_look.swift.
+- The `look` extra (pip install 'fixslop[look]'), used by fixslop/portable_look.py
+  where Apple Vision is not available: rapidocr-onnxruntime with the PaddleOCR
+  PP-OCRv4 models it ships (Apache-2.0), OpenCV (Apache-2.0) with the YuNet face
+  model from opencv_zoo (MIT), and MediaPipe (Apache-2.0) with its hand
+  landmarker and EfficientDet-Lite2 object detector models (Apache-2.0). The
+  YuNet and MediaPipe model files are downloaded on first use from pinned URLs
+  and checked by sha256; they are not distributed with this project.
+- mlx-qwen3-asr with Qwen3-ASR and Qwen3-ForcedAligner (Apache-2.0).
+- openai-whisper (MIT).
+- rife-ncnn-vulkan (MIT).
+- SAM 2.1 (facebook/sam2.1-hiera-*, Apache-2.0) through Hugging Face
+  transformers (Apache-2.0), run by fixslop/native/sam_track.py in the
+  user's own Python environment.
+
+Optional services chosen and configured by the user (none bundled or recommended):
+- `fixslop regen --yes` runs the user's own adapter command against the edit tool or service they pick;
+  generated footage is subject to that service's and the model owner's terms.
+- `fixslop hear --yes` sends a small proxy clip to the video+audio model the user configures (Gemini's API or
+  an OpenAI-compatible endpoint), under that provider's terms.
+
+Referenced but deliberately not used or copied:
+- onetake (PolyForm Noncommercial 1.0.0): only its public README was read.
+- ProPainter and CodeFormer (S-Lab License 1.0, non-commercial).
+- Wav2Lip (no license detected by the GitHub API; commercial limits apply).
+- DiffuEraser (depends on ProPainter), MiniMax-Remover (CC BY-NC weights),
+  E2FGVI (CC BY-NC), GIMM-VFI (S-Lab non-commercial), madmom models
+  (CC BY-NC-SA), InsightFace pretrained models (research only), AV-HuBERT
+  (non-commercial), WiLoR weights (CC BY-NC-ND).
+
+Names identify sources of design lessons or compatibility only. Those projects
+remain subject to their own terms.

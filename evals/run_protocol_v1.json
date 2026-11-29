@@ -1,0 +1,31 @@
+{
+  "protocol": "fixslop-synthetic-v1",
+  "date": "2026-11-22",
+  "data": "SYNTHETIC self-generated clips only; no real AI video",
+  "final_split": "holdout2",
+  "tuning_split": "dev",
+  "matching": "same defect type and overlapping frame range",
+  "runtime": {
+    "split": "holdout2",
+    "tool_version": "0.1.0",
+    "python": "3.12.9",
+    "numpy": "2.5.5",
+    "ffmpeg": "ffmpeg version 7.1.1 Copyright (c) 2000-2025 the FFmpeg developers",
+    "platform": "macOS-26.2-arm64-arm-64bit",
+    "clip": "320x180 24fps 5s H.264 CRF18"
+  },
+  "network": "none used by the package or evaluation",
+  "paid_models": "none",
+  "code_sha256": {
+    "fixslop/__init__.py": "8cc92282cd3ffc5917cbf53bfcfad283d89dd2dcb3f9a8e415c26b0f26f0c630",
+    "fixslop/cli.py": "65d991cca4ee48fc4522b028270ef70241535ed72b377fca1f848802bc3df0bb",
+    "fixslop/detect.py": "6f35426ad095254224355a6b756acdd380f72011755fb26296837c57956924e1",
+    "fixslop/media.py": "d5b16f4dc0fdb9e63697e23f439a0951f333b29bcd0b6790522630eb321e0006",
+    "fixslop/pipeline.py": "64615e986cb2969d460389fe597046b287d23878e04b9a7d563e6f81d7021d5d",
+    "fixslop/providers.py": "a45210ba468fec2fa9d179b39b113915166e086ca29a4598f094fe1a5a8596aa",
+    "fixslop/repair.py": "3051953018a3e15a9f23e7936f6bb4f34d70648c739c96af1ac48e3ab2f3883d",
+    "evals/synth.py": "51ecd7ad64d19751304701672479f082bfdf8b21d3adab8fa6325e90cdb80aef",
+    "evals/run_eval.py": "76ff886ca30922d1c6015f05a0442f23a74f5ea38dccadfca4ad675ccf9698c7"
+  },
+  "cases_sha256": "041ace56b81cf69fe8aaf8fef0257ef87d3796c7d52302194168305e77398797"
+}

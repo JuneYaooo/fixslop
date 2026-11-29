@@ -1,0 +1,156 @@
+{
+  "schema": "fixslop.audit/v1",
+  "tool_version": "0.1.0",
+  "input": {
+    "name": "input.mp4",
+    "sha256": "c80a8d0e5ad01b3fccecff83899057f6770380feb07d0ade03856940f2b90604",
+    "frames": 120
+  },
+  "outputs": {
+    "repaired": "repaired.mp4",
+    "lossless_master": "repaired_master.mkv",
+    "comparison_image": "comparison.jpg",
+    "comparison_video": "comparison.mp4",
+    "repaired_sha256": "3f9c2396929734a73adad8b0219032a56bdb595f6167d54f85e2e8739212bd6f",
+    "master_sha256": "9d69923710691e1383014ace5805ca2fca23bdf8f5aa1b349edced48e2dbeb3c"
+  },
+  "credits_spent": 0,
+  "paid_models_called": false,
+  "repairs": [
+    {
+      "id": "F002",
+      "defect": "glitch_frames",
+      "method": "interpolate",
+      "level": 1,
+      "outcome": "fixed",
+      "touched_frames": [
+        18
+      ],
+      "removed_frames": [],
+      "start_frame": 18,
+      "end_frame": 19,
+      "check": {
+        "defect_metric_before": 12.5902,
+        "defect_metric_after": 0.5653,
+        "defect_still_detected": false
+      },
+      "note": "minterpolate"
+    },
+    {
+      "id": "F003",
+      "defect": "flicker",
+      "method": "deflicker",
+      "level": 1,
+      "outcome": "fixed",
+      "touched_frames": [
+        32,
+        33,
+        34,
+        35,
+        36,
+        37,
+        38,
+        39,
+        40,
+        41,
+        42,
+        43,
+        44,
+        45,
+        46,
+        47,
+        48,
+        49,
+        50,
+        51
+      ],
+      "removed_frames": [],
+      "start_frame": 32,
+      "end_frame": 52,
+      "check": {
+        "defect_metric_before": 24.3104,
+        "defect_metric_after": 0.0742,
+        "defect_still_detected": false
+      },
+      "note": ""
+    },
+    {
+      "id": "F004",
+      "defect": "color_jump",
+      "method": "color_match",
+      "level": 1,
+      "outcome": "fixed",
+      "touched_frames": [
+        72,
+        73,
+        74,
+        75,
+        76,
+        77,
+        78,
+        79,
+        80,
+        81,
+        82,
+        83,
+        84,
+        85,
+        86,
+        87,
+        88,
+        89,
+        90,
+        91
+      ],
+      "removed_frames": [],
+      "start_frame": 72,
+      "end_frame": 92,
+      "check": {
+        "defect_metric_before": 18.8719,
+        "defect_metric_after": 2.7741,
+        "defect_still_detected": false
+      },
+      "note": ""
+    },
+    {
+      "id": "F005",
+      "defect": "dropped_frames",
+      "method": "interpolate",
+      "level": 1,
+      "outcome": "fixed",
+      "touched_frames": [
+        104,
+        105
+      ],
+      "removed_frames": [],
+      "start_frame": 104,
+      "end_frame": 106,
+      "check": {
+        "defect_metric_before": 1.2475,
+        "defect_metric_after": 0.8577,
+        "defect_still_detected": false
+      },
+      "note": "minterpolate"
+    }
+  ],
+  "not_applied": [
+    {
+      "id": "F001",
+      "defect": "audio_offset",
+      "status": "needs_confirmation"
+    }
+  ],
+  "preservation": {
+    "reference": "decoded input (yuv420p) vs decoded lossless master",
+    "output_frames": 120,
+    "expected_output_frames": 120,
+    "frames_changed_by_repair": 43,
+    "frames_removed": 0,
+    "untouched_frames_compared": 77,
+    "untouched_frames_identical": 77,
+    "all_untouched_identical": true,
+    "mismatched_frames": [],
+    "note": "repaired.mp4 is a lossy H.264 delivery copy; the bit-exact guarantee applies to the lossless master."
+  },
+  "verdict": "repaired"
+}

@@ -1,0 +1,34 @@
+{
+  "data": "SYNTHETIC",
+  "cuts": [
+    60
+  ],
+  "labels": [
+    {
+      "defect": "glitch_frames",
+      "start": 18,
+      "end": 19
+    },
+    {
+      "defect": "flicker",
+      "start": 32,
+      "end": 52
+    },
+    {
+      "defect": "color_jump",
+      "start": 72,
+      "end": 92
+    },
+    {
+      "defect": "dropped_frames",
+      "start": 104,
+      "end": 106
+    },
+    {
+      "defect": "audio_offset",
+      "start": 0,
+      "end": 120,
+      "offset_ms": 200
+    }
+  ]
+}

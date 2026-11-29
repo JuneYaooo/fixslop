@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "fixslop"
+version = "0.1.0"
+description = "Rescue flawed AI video takes — stop re-rolling, pinpoint the exact frames, and patch what broke."
+readme = "README.md"
+requires-python = ">=3.10"
+license = {text = "CC-BY-NC-ND-4.0"}
+dependencies = ["numpy>=1.26", "pillow>=10"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+paid = ["requests>=2.31"]
+# `look` on Linux/Windows (or macOS without Swift): OCR, faces, hands, bodies. OpenCV comes with both
+# packages (YuNet runs on it). rapidocr-onnxruntime supports Python 3.10-3.12.
+look = ["rapidocr-onnxruntime>=1.3.24", "mediapipe>=0.10.14"]
+
+[project.scripts]
+fixslop = "fixslop.cli:main"
+
+[tool.setuptools]
+packages = ["fixslop"]
+
+[tool.setuptools.package-data]
+fixslop = ["native/*.swift", "native/*.py"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

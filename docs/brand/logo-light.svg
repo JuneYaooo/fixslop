@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 386 128" fill="none" role="img" aria-label="fixslop">
+  <g transform="translate(12,24)">
+    <path d="M22 13h40a10 10 0 0 1 10 10v30" stroke="#4ade80" stroke-width="5.5" stroke-linecap="round"/>
+    <rect x="10" y="23" width="54" height="44" rx="10" fill="#ffffff"/>
+    <g fill="#0d1117">
+      <rect x="16" y="29" width="5" height="6" rx="1.6"/>
+      <rect x="16" y="42" width="5" height="6" rx="1.6"/>
+      <rect x="16" y="55" width="5" height="6" rx="1.6"/>
+      <rect x="53" y="29" width="5" height="6" rx="1.6"/>
+      <rect x="53" y="42" width="5" height="6" rx="1.6"/>
+      <rect x="53" y="55" width="5" height="6" rx="1.6"/>
+    </g>
+    <path d="M28.5 45.5l6.2 6.2 12.3-13" stroke="#16825D" stroke-width="5.2" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <text x="104" y="83" font-family="Manrope, 'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="64" font-weight="800" letter-spacing="-1.2" fill="#ffffff">f<tspan dx="2.5">ixslop</tspan><tspan fill="#4ade80">.</tspan></text>
+</svg>
