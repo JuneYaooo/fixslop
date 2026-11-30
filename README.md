@@ -7,7 +7,7 @@
 
 **Rescue flawed AI video takes — stop re-rolling, pinpoint the frame, and patch what broke.**
 
-Free local fixes when they work; otherwise a masked AI repaint of just the broken seconds: usually 3–4 s per fix, 5%–25% of one full re-roll, with no more re-rolling and rework.<br>
+Free local fixes when they work; otherwise a masked AI repaint of just the broken seconds, 3–4 s per attempt. In the three cases below, that came to 14%–64% of one full re-roll.<br>
 Captions, subtitles, music, and every other frame stay byte-identical, verified by blind review.
 
 English | [简体中文](README.zh-CN.md)
@@ -62,13 +62,13 @@ Every clip below is a real AI-generated video diagnosed, patched, and verified e
 
 <table>
 <tr><td>
-<b>1. E-commerce product clip · Clump of fluff inside a vest</b> · 16 s · 4 shots · <b>4 s repainted, ~23% of a full re-roll</b><br>
+<b>1. E-commerce product clip · Clump of fluff inside a vest</b> · 17 s · 2 shots · <b>4 s repainted, ~23% of a full re-roll</b><br>
 A grey-white clump of fluff sits inside the black vest front for 4 full seconds. FixSlop repainted only the torso strip and composited just the masked patch around the flaw — 397/397 kept frames stay byte-identical, length and music are untouched, and blind review passed on the first try.<br><br>
 <div align="center"><a href="docs/cases/vest.md"><img src="docs/cases/vest/full_en.gif" width="580" alt="Before and after removing foreign fluff on the vest"></a></div>
 <a href="docs/cases/vest/original.mp4">Original video</a> · <a href="docs/cases/vest/fixed.mp4">Repaired video</a> · <a href="docs/cases/vest/report/report.md">Check report</a> · <a href="docs/cases/vest/report/acceptance.md">Acceptance report</a> · <a href="docs/cases/vest.md">Case write-up (ZH)</a>
 </td></tr>
 <tr><td>
-<b>2. 4K cat wedding · Human leftovers in an all-cat scene</b> · 64 s · 21 shots · <b>three 3 s repaints, ~14% of a full re-roll</b><br>
+<b>2. 4K cat wedding · Human leftovers in an all-cat scene</b> · 64 s · 51 shots · <b>three 3 s repaints, ~14% of a full re-roll</b><br>
 Everyone at a 4K wedding was turned into a cat — except one human guest in the background and the groom's human hands with fingernails across three shots. The guest was reframed out for free; the hands were repainted into tabby paws via tracked masks while captions, frame count, and music stayed untouched.<br><br>
 <div align="center"><img src="docs/cases/cats/paws_en.gif" width="580" alt="Four zoomed-in repairs on the 4K cat wedding"></div>
 <a href="docs/cases/cats/report/report.md">Check report (ZH)</a> · <a href="docs/cases/cats/report/acceptance.md">Acceptance report (ZH)</a> <sub>(GIF slowed 2× to show detail)</sub>

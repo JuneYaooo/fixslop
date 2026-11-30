@@ -301,7 +301,7 @@ def build_accept(accept_json: str | Path, out: str | Path | None = None, lang: s
                  f"<span class=\"pid\">{_e(pid)}</span><span class=\"chip sev-{sev}\">{_e(p.get('short', ''))}</span></div>"
                  f"<h3>{_e(p.get('label', ''))}</h3></div><div class=\"ba\">{fig_html}</div>"
                  f"<div class=\"card-foot\"><table class=\"kv\"><tr><th>{t['plan']}</th><td>{_e(r.get('plan', ''))}</td></tr>"
-                 f"<tr><th>{t['price']}</th><td class=\"price paid\">{_e(price)}</td></tr></table>{blind_html}</div></article>")
+                 f"<tr><th>{t['price']}</th><td class=\"price{'' if price == t['free'] else ' paid'}\">{_e(price)}</td></tr></table>{blind_html}</div></article>")
     h.append("</div></section>")
 
     md += [f"## 2. {t['s_ver']}", "", t["s_ver_d"], "",

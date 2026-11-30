@@ -7,7 +7,7 @@
 
 **拯救局部崩坏的 AI 废片——拒绝反复抽卡，定位到帧，哪里穿帮补哪里。**
 
-能本地免费修就免费；修不好，再让 AI 只重画坏掉的那几秒：每处通常 3–4 秒，只占整条重抽一次的 5%–25%，不用一遍遍抽卡、返工。<br>
+能本地免费修就免费；修不好，再让 AI 只重画坏掉的那几秒，每次 3–4 秒。下面三个案例算下来，花费是整条重抽一次的 14%–64%。<br>
 花字、字幕、音乐和其余画面逐帧不动，修完由独立 Agent 盲评把关。
 
 简体中文 | [English](README.md)
@@ -62,13 +62,13 @@ FixSlop 是给 AI 编程 Agent 用的。打开 Claude Code、Codex 这类能跑�
 
 <table>
 <tr><td>
-<b>1. 电商商品片 · 马甲前襟里的灰白异物</b> · 16 秒 · 4 镜 · <b>只重画 4 秒，约整条重抽的 23%</b><br>
+<b>1. 电商商品片 · 马甲前襟里的灰白异物</b> · 17 秒 · 2 镜 · <b>只重画 4 秒，约整条重抽的 23%</b><br>
 模特身前的黑色马甲内侧挂着一团灰白色绒毛，持续整整 4 秒。仅裁出躯干区域做 AI 局部重画，再用遮罩只把异物周围贴回原片——397/397 保留帧逐字节一致，时长与配乐零改动，盲评一次通过。<br><br>
 <div align="center"><a href="docs/cases/vest.md"><img src="docs/cases/vest/full_zh.gif" width="580" alt="马甲前襟异物修复前后对比"></a></div>
 <a href="docs/cases/vest/original.mp4">原片</a> · <a href="docs/cases/vest/fixed.mp4">修复后视频</a> · <a href="docs/cases/vest/report/report.md">检查报告</a> · <a href="docs/cases/vest/report/acceptance.md">验收报告</a> · <a href="docs/cases/vest.md">完整案例复盘</a>
 </td></tr>
 <tr><td>
-<b>2. 4K 猫咪婚礼 · 全猫场景里漏掉的真人与人手</b> · 64 秒 · 21 镜 · <b>三次各重画 3 秒，共约整条重抽的 14%</b><br>
+<b>2. 4K 猫咪婚礼 · 全猫场景里漏掉的真人与人手</b> · 64 秒 · 51 镜 · <b>三次各重画 3 秒，共约整条重抽的 14%</b><br>
 整场婚礼的人物都重制成了猫，但镜头里还留下一位真人女宾客，以及新郎在三个镜头里露出的带指甲人手。真人通过推近构图免费移出画面；三处人手用遮罩局部重画成虎斑猫爪，底部字幕、总帧数和配乐分毫未动。<br><br>
 <div align="center"><img src="docs/cases/cats/paws_zh.gif" width="580" alt="猫咪婚礼四处修复细节对比"></div>
 <a href="docs/cases/cats/report/report.md">检查报告</a> · <a href="docs/cases/cats/report/acceptance.md">验收报告</a> <sub>（动图放慢 2 倍展示细节）</sub>
