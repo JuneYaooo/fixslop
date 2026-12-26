@@ -46,7 +46,7 @@ def main():
     if device == "auto":
         device = "mps" if torch.backends.mps.is_available() else "cuda" if torch.cuda.is_available() else "cpu"
     prompt = json.loads(Path(prompt_json).read_text())
-    paths = sorted(frames_dir.glob("*.png"))
+    paths = sorted(frames_dir.glob("[!.]*.png"))
     frames = [Image.open(p).convert("RGB") for p in paths]
     t0 = time.time()
     model = Sam2VideoModel.from_pretrained(model_id).to(device)

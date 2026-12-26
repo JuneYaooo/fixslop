@@ -55,7 +55,7 @@ def stretch(input_path: str | Path, start: int, end: int, frames: int, out: str 
             (t / "out").mkdir()
             _run(["ffmpeg", "-v", "error", "-y", "-i", str(src), "-map", "0:v:0", "-vf", sel,
                   "-fps_mode", "passthrough", "-start_number", "0", str(t / "in" / "%06d.png")])
-            inputs = sorted((t / "in").glob("*.png"))
+            inputs = sorted((t / "in").glob("[!.]*.png"))
             if len(inputs) != n:
                 raise MediaError(f"could not read frames {start}-{end}")
             # Footage converted from 24 to 30 fps repeats every 5th frame; interpolating those
@@ -69,7 +69,7 @@ def stretch(input_path: str | Path, start: int, end: int, frames: int, out: str 
                     if np.abs(small[i] - small[i - 1]).mean() < 0.3:
                         inputs[i].unlink()
                         dropped += 1
-                for i, f in enumerate(sorted((t / "in").glob("*.png"))):
+                for i, f in enumerate(sorted((t / "in").glob("[!.]*.png"))):
                     f.rename(t / "in" / f"r{i:06d}.png")
                 n -= dropped
             models = rife.parent / model
@@ -81,7 +81,7 @@ def stretch(input_path: str | Path, start: int, end: int, frames: int, out: str 
             proc = subprocess.run([str(rife), "-i", str(t / "in"), "-o", str(t / "out"), "-n", str(total),
                                    "-m", str(models if models.exists() else model), "-f", "%08d.png"],
                                   capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=rife.parent)
-            got = sorted((t / "out").glob("*.png"))
+            got = sorted((t / "out").glob("[!.]*.png"))
             if proc.returncode != 0 or len(got) != total:
                 raise MediaError(f"RIFE produced {len(got)} of {total} frames: {proc.stderr.strip()[-300:]}")
             (t / "keep").mkdir()

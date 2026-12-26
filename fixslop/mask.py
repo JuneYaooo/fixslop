@@ -132,7 +132,7 @@ def mask(input_path: str | Path, start: int, end: int, out_dir: str | Path, seed
         _run(["ffmpeg", "-v", "error", "-y", "-i", str(src), "-vf",
               f"select='between(n\\,{start}\\,{end})',scale={w}:{h}", "-fps_mode", "passthrough",
               str(fdir / "%06d.png")])
-        frames = sorted(fdir.glob("*.png"))
+        frames = sorted(fdir.glob("[!.]*.png"))
         if len(frames) != count:
             raise MediaError(f"extracted {len(frames)} frames for {start}-{end}, expected {count}")
         seed_img = frames[seed - start]
@@ -156,7 +156,7 @@ def mask(input_path: str | Path, start: int, end: int, out_dir: str | Path, seed
         # grow at work resolution so the repair covers the object's soft edge and motion blur
         g = max(1, int(round(grow * w / W))) * 2 + 1
         areas, empty = [], []
-        mpaths = sorted(mdir.glob("*.png"))
+        mpaths = sorted(mdir.glob("[!.]*.png"))
         raw = [np.asarray(Image.open(mp).convert("L")) > 0 for mp in mpaths]
         if not keep_all:
             raw = single_object(raw, seed - start, px, reach=max(8, w // 40))
