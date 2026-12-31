@@ -56,7 +56,7 @@ def _interpolate(store: FrameStore, f: Finding) -> RepairResult:
     if left < 0 or right >= store.count:
         anchor = right if left < 0 else left
         for i in touched:
-            store.data[i] = store.raw(anchor)
+            store.put(i, store.raw(anchor))
         return RepairResult(f.id, "interpolate", touched, note="edge repair: held nearest clean frame")
     count = b - a
     synth = motion_interpolate(store, left, right, count)
@@ -75,7 +75,7 @@ def _interpolate(store: FrameStore, f: Finding) -> RepairResult:
                 used = "blend_fallback"
         else:
             used = "blend_fallback"
-        store.data[i] = frame
+        store.put(i, frame)
     return RepairResult(f.id, "interpolate", touched, note=used)
 
 
@@ -101,7 +101,7 @@ def _retime_bridge(store: FrameStore, f: Finding, shots: list[tuple[int, int]]) 
     for pos, i in enumerate(window):
         src = good[int(round(pos * (len(good) - 1) / (len(window) - 1)))]
         if src != i:
-            store.data[i] = snapshot[src]
+            store.put(i, snapshot[src])
             touched.append(i)
     return RepairResult(f.id, "retime_bridge", touched, note=f"re-spaced {len(good)} good frames over {len(window)}")
 
@@ -121,7 +121,7 @@ def _deflicker(store: FrameStore, f: Finding) -> RepairResult:
         ny = np.clip(np.rint(y * gain), 0, 255).astype(np.uint8)
         nu = np.clip(np.rint(128 + (store.u(i).astype(np.float32) - 128) * gain), 0, 255).astype(np.uint8)
         nv = np.clip(np.rint(128 + (store.v(i).astype(np.float32) - 128) * gain), 0, 255).astype(np.uint8)
-        store.data[i] = np.concatenate([ny.ravel(), nu.ravel(), nv.ravel()])
+        store.put(i, np.concatenate([ny.ravel(), nu.ravel(), nv.ravel()]))
         touched.append(i)
     return RepairResult(f.id, "deflicker", touched)
 
@@ -154,7 +154,7 @@ def _color_match(store: FrameStore, f: Finding) -> RepairResult:
         for getter, (rm, sm, scale) in zip((store.y, store.u, store.v), transforms):
             p = getter(i).astype(np.float32)
             planes.append(np.clip(np.rint((p - sm) * scale + rm), 0, 255).astype(np.uint8).ravel())
-        store.data[i] = np.concatenate(planes)
+        store.put(i, np.concatenate(planes))
         touched.append(i)
     return RepairResult(f.id, "color_match", touched)
 

@@ -1,4 +1,4 @@
-"""FFmpeg-backed decode/encode. Frames live in a disk-backed yuv420p store."""
+"""FFmpeg-backed decode/encode. Frames are streamed; only those being repaired are kept, as raw yuv420p."""
 
 from __future__ import annotations
 
@@ -8,7 +8,10 @@ import hashlib
 import json
 import math
 import shlex
+import shutil
 import subprocess
+import tempfile
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
@@ -156,47 +159,56 @@ def probe(path: str | Path) -> VideoInfo:
     )
 
 
-class FrameStore:
-    """Random-access yuv420p frames backed by a memory-mapped raw file."""
+def split_planes(frame: np.ndarray, width: int, height: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Y, U and V views of one raw yuv420p frame."""
+    cw, ch = (width + 1) // 2, (height + 1) // 2
+    y_size, c_size = width * height, cw * ch
+    return (frame[:y_size].reshape(height, width), frame[y_size : y_size + c_size].reshape(ch, cw),
+            frame[y_size + c_size :].reshape(ch, cw))
 
-    def __init__(self, path: Path, width: int, height: int, mode: str = "r+"):
-        self.path = Path(path)
-        self.width, self.height = width, height
-        self.cw, self.ch = (width + 1) // 2, (height + 1) // 2
-        self.y_size = width * height
-        self.c_size = self.cw * self.ch
-        self.frame_size = self.y_size + 2 * self.c_size
-        size = self.path.stat().st_size
-        self.count = size // self.frame_size
-        if self.count == 0:
-            raise MediaError("decoded zero frames")
-        self.data = np.memmap(self.path, dtype=np.uint8, mode=mode, shape=(self.count, self.frame_size))
+
+class FrameStore:
+    """The few raw frames a repair works on, by their number in the film, in one small file.
+    A whole film is never stored: uncompressed 1080p is 3 MB a frame, tens of GB for a few minutes."""
+
+    def __init__(self, path: Path, width: int, height: int, count: int, ids: Iterable[int]):
+        self.width, self.height, self.count = width, height, count
+        self.frame_size = width * height + 2 * ((width + 1) // 2) * ((height + 1) // 2)
+        self.slots = {i: slot for slot, i in enumerate(sorted(set(ids)))}
+        need, free = len(self.slots) * self.frame_size, shutil.disk_usage(Path(path).parent).free
+        if need > free:
+            raise MediaError(f"not enough disk space for the frames to repair: {need / 1e9:.1f} GB needed in "
+                             f"{Path(path).parent}, {free / 1e9:.1f} GB free")
+        self.data = np.memmap(path, dtype=np.uint8, mode="w+", shape=(max(1, len(self.slots)), self.frame_size))
+
+    def __contains__(self, i: int) -> bool:
+        return i in self.slots
 
     def raw(self, i: int) -> np.ndarray:
-        return self.data[i]
+        return self.data[self.slots[i]]
+
+    def put(self, i: int, frame: np.ndarray) -> None:
+        self.data[self.slots[i]] = frame
+
+    def planes(self, i: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        return split_planes(self.raw(i), self.width, self.height)
 
     def y(self, i: int) -> np.ndarray:
-        return self.data[i, : self.y_size].reshape(self.height, self.width)
+        return self.planes(i)[0]
 
     def u(self, i: int) -> np.ndarray:
-        return self.data[i, self.y_size : self.y_size + self.c_size].reshape(self.ch, self.cw)
+        return self.planes(i)[1]
 
     def v(self, i: int) -> np.ndarray:
-        return self.data[i, self.y_size + self.c_size :].reshape(self.ch, self.cw)
-
-    def frame_hash(self, i: int) -> str:
-        return hashlib.blake2b(self.data[i].tobytes(), digest_size=12).hexdigest()
+        return self.planes(i)[2]
 
     def rgb(self, i: int) -> np.ndarray:
-        y = self.y(i).astype(np.float32)
-        u = np.repeat(np.repeat(self.u(i), 2, 0), 2, 1)[: self.height, : self.width].astype(np.float32) - 128
-        v = np.repeat(np.repeat(self.v(i), 2, 0), 2, 1)[: self.height, : self.width].astype(np.float32) - 128
+        y, u, v = (plane.astype(np.float32) for plane in self.planes(i))
+        u = np.repeat(np.repeat(u, 2, 0), 2, 1)[: self.height, : self.width] - 128
+        v = np.repeat(np.repeat(v, 2, 0), 2, 1)[: self.height, : self.width] - 128
         y = (y - 16) * 1.164
         rgb = np.stack([y + 1.596 * v, y - 0.392 * u - 0.813 * v, y + 2.017 * u], axis=-1)
         return np.clip(rgb, 0, 255).astype(np.uint8)
-
-    def flush(self) -> None:
-        self.data.flush()
 
     def close(self) -> None:
         """Release the memory map, so the temp directory holding it can be deleted on Windows."""
@@ -209,23 +221,43 @@ class FrameStore:
                 pass
 
 
-def decode(path: str | Path, raw_path: str | Path, info: VideoInfo | None = None,
-           max_height: int | None = None) -> FrameStore:
-    """Decode every frame to raw yuv420p. With max_height, larger videos are scaled down
-    (frame numbers are unchanged) so 4K does not need tens of GB."""
-    info = info or probe(path)
-    raw_path = Path(raw_path)
-    w, h = info.width, info.height
-    scale = []
-    if max_height and h > max_height:
-        w = int(round(info.width * max_height / info.height / 2)) * 2
-        h = max_height
-        scale = ["-vf", f"scale={w}:{h}"]
-    _run([
-        "ffmpeg", "-v", "error", "-y", "-i", str(path), "-map", "0:v:0", *scale, "-fps_mode", "passthrough",
-        "-f", "rawvideo", "-pix_fmt", "yuv420p", str(raw_path),
-    ])
-    return FrameStore(raw_path, w, h)
+def analysis_size(info: VideoInfo, max_height: int | None = None) -> tuple[int, int]:
+    if max_height and info.height > max_height:
+        return int(round(info.width * max_height / info.height / 2)) * 2, max_height
+    return info.width, info.height
+
+
+def stream_frames(path: str | Path, size: tuple[int, int], source: VideoInfo) -> Iterator[np.ndarray]:
+    """Every frame in order as raw yuv420p, straight from the decoder and never written to disk.
+    A size other than the source's scales the picture; frame numbers are unchanged."""
+    w, h = size
+    frame_size = w * h + 2 * ((w + 1) // 2) * ((h + 1) // 2)
+    scale = [] if size == (source.width, source.height) else ["-vf", f"scale={w}:{h}"]
+    cmd = ["ffmpeg", "-v", "error", "-nostdin", "-i", str(path), "-map", "0:v:0", *scale, "-fps_mode", "passthrough",
+           "-f", "rawvideo", "-pix_fmt", "yuv420p", "pipe:1"]
+    with tempfile.TemporaryFile() as err:
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=err)
+        try:
+            count = 0
+            while True:
+                frame = np.empty(frame_size, dtype=np.uint8)
+                got = proc.stdout.readinto(frame)
+                if got < frame_size:
+                    break
+                count += 1
+                yield frame
+            if proc.wait() != 0:
+                err.seek(0)
+                raise MediaError(f"ffmpeg failed: {err.read().decode('utf-8', 'replace')[-600:]}")
+            if got:
+                raise MediaError(f"decoder stopped inside frame {count}")
+            if not count:
+                raise MediaError("decoded zero frames")
+        finally:
+            proc.stdout.close()
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
 
 
 def read_audio(path: str | Path, sample_rate: int, channels: int) -> np.ndarray:
@@ -238,8 +270,7 @@ def read_audio(path: str | Path, sample_rate: int, channels: int) -> np.ndarray:
 
 
 def write_outputs(
-    store: FrameStore,
-    order: list[int] | None,
+    frames: Iterable[np.ndarray],
     info: VideoInfo,
     master: Path,
     delivery: Path,
@@ -251,7 +282,6 @@ def write_outputs(
 
     `audio=None` means the source audio stream is untouched and is stream-copied.
     """
-    order = list(range(store.count)) if order is None else order
     size = f"{info.width}x{info.height}"
     rate = f"{info.fps.numerator}/{info.fps.denominator}"
     pcm_path = master.with_suffix(".pcm")
@@ -276,13 +306,19 @@ def write_outputs(
     ]
     proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
     try:
-        for i in order:
-            proc.stdin.write(store.raw(i).tobytes())
+        for frame in frames:
+            proc.stdin.write(frame)
         proc.stdin.close()
     except BrokenPipeError:
         pass
+    except BaseException:
+        proc.kill()
+        proc.wait()
+        master.unlink(missing_ok=True)  # it would look like a finished, shorter film
+        raise
     err = proc.stderr.read()
     if proc.wait() != 0:
+        master.unlink(missing_ok=True)
         raise MediaError(f"ffmpeg master encode failed: {err.decode('utf-8', 'replace')[-500:]}")
     _run([
         "ffmpeg", "-v", "error", "-y", "-i", str(master), "-map", "0:v:0",

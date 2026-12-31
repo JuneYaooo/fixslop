@@ -2,17 +2,20 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
-import shutil
+import math
 import tempfile
+from collections.abc import Iterator
 from pathlib import Path
 
 import numpy as np
 from PIL import Image, ImageDraw
 
 from . import __version__, watermark
-from .detect import AUTO_CONFIDENCE, Finding, diagnose_frames
-from .media import FrameStore, MediaError, VideoInfo, _run, cfr_hint, decode, probe, read_audio, sha256_file, write_outputs
+from .detect import AUTO_CONFIDENCE, Finding, Signals, compute_signals, diagnose_frames, update_signals
+from .media import (FrameStore, MediaError, VideoInfo, _run, analysis_size, cfr_hint, probe, read_audio, sha256_file,
+                    split_planes, stream_frames, write_outputs)
 from .repair import ALL_METHODS, FRAME_METHODS, RepairResult, apply_frame_repair, cut_audio, shift_audio
 
 SCHEMA = "fixslop.report/v1"
@@ -23,6 +26,10 @@ def _load_audio(path: Path, info: VideoInfo) -> np.ndarray | None:
     if not info.has_audio:
         return None
     return read_audio(path, int(info.sample_rate), int(info.channels))
+
+
+def _expected(info: VideoInfo) -> int:
+    return math.ceil(info.duration * info.fps_float) + 2
 
 
 def _finding_dict(f: Finding, info: VideoInfo) -> dict:
@@ -59,14 +66,10 @@ def diagnose(input_path: str | Path, out_dir: str | Path | None = None, scan_jso
     if scan_json:
         shots_in = json.loads(Path(scan_json).read_text(encoding="utf-8"))["shots"]
         known = [s["start_frame"] for s in shots_in[1:]]
-    # ignore_cleanup_errors: Windows cannot delete a file a memory map still holds
-    with tempfile.TemporaryDirectory(prefix="fixslop-", ignore_cleanup_errors=True) as tmp:
-        store = decode(path, Path(tmp) / "in.yuv", info, max_height=max_height)
-        audio = _load_audio(path, info)
-        findings, shots, _ = diagnose_frames(store, audio, info.sample_rate, info.fps_float, known_cuts=known)
-        count = store.count
-        store.close()
-        del store
+    size = analysis_size(info, max_height)
+    sig = compute_signals((split_planes(f, *size) for f in stream_frames(path, size, info)), _expected(info))
+    count = sig.n
+    findings, shots = diagnose_frames(sig, _load_audio(path, info), info.sample_rate, info.fps_float, known_cuts=known)
     rows = [_finding_dict(f, info) for f in findings]
     safe = sum(row["status"] == "safe_to_fix" for row in rows)
     report = {
@@ -166,6 +169,23 @@ def _metric(store: FrameStore, a: int, b: int, defect: str = "") -> float:
     return round(float(np.mean(vals)), 4) if vals else 0.0
 
 
+def _reach(f: Finding) -> int:
+    return max(16, f.end - f.start)  # retime_bridge re-spaces up to max(span, 6) frames on each side
+
+
+def _frames_needed(approved: list[dict], methods: dict[str, str], count: int) -> set[int]:
+    """Every frame the approved repairs, their checks and the comparison picture look at."""
+    ids: set[int] = set()
+    for item in approved:
+        f = _finding_from(item)
+        if methods.get(f.id, f.method) in FRAME_METHODS:
+            ids.update(range(f.start - _reach(f), f.end + _reach(f)))
+        else:
+            ids.update((f.start - 1, f.start, f.end))
+        ids.add(min(f.start, count - 1))
+    return {i for i in ids if 0 <= i < count}
+
+
 def fix(input_path: str | Path, report: dict, out_dir: str | Path, approve: list[str] | None = None,
         approve_safe: bool = False, methods: dict[str, str] | None = None) -> dict:
     path = Path(input_path)
@@ -184,16 +204,33 @@ def fix(input_path: str | Path, report: dict, out_dir: str | Path, approve: list
         raise ValueError(f"variable frame rate input; {cfr_hint(path, info)}")
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
+    # ignore_cleanup_errors: Windows cannot delete a file a memory map still holds
     with tempfile.TemporaryDirectory(prefix="fixslop-", ignore_cleanup_errors=True) as tmp_name:
-        tmp = Path(tmp_name)
-        original = decode(path, tmp / "orig.yuv", info)
-        shutil.copy(tmp / "orig.yuv", tmp / "work.yuv")
-        work = FrameStore(tmp / "work.yuv", info.width, info.height)
+        size = (info.width, info.height)
+        needed = _frames_needed(approved, methods, report["input"]["frames"])
+        original, work = (FrameStore(Path(tmp_name) / name, *size, report["input"]["frames"], needed)
+                          for name in ("original.yuv", "work.yuv"))
+        hashes: list[bytes] = []
+
+        def read_input() -> Iterator[tuple]:
+            for i, frame in enumerate(stream_frames(path, size, info)):
+                hashes.append(_frame_hash(frame))
+                if i in original:
+                    original.put(i, frame)
+                    work.put(i, frame)
+                yield split_planes(frame, *size)
+        sig = compute_signals(read_input(), _expected(info))
+        if sig.n != original.count:
+            raise MediaError(f"decoded {sig.n} frames but the report has {original.count}; run diagnose again")
         audio = _load_audio(path, info)
         shots = [(s["start_frame"], s["end_frame"]) for s in report["shots"]]
-        records = _apply_and_verify(original, work, approved, methods, shots, audio, info)
+        records = _apply_and_verify(work, sig, approved, methods, shots, audio, info)
         removed = sorted({i for r in records if r["outcome"] == "fixed" for i in r["removed_frames"]})
-        order = [i for i in range(work.count) if i not in set(removed)]
+        touched = {i for r in records if r["outcome"] == "fixed" for i in r["touched_frames"]}
+        gone = set(removed)
+        order = [i for i in range(work.count) if i not in gone]
+        repaired = (work.raw(i) if i in touched else frame
+                    for i, frame in enumerate(stream_frames(path, size, info)) if i not in gone)
         new_audio = None
         offset = next((r for r in records if r["outcome"] == "fixed" and r["method"] == "audio_shift"), None)
         if audio is not None and (offset or removed):
@@ -203,9 +240,8 @@ def fix(input_path: str | Path, report: dict, out_dir: str | Path, approve: list
             if removed:
                 new_audio = cut_audio(new_audio, removed, info)
         master, delivery = out / "repaired_master.mkv", out / "repaired.mp4"
-        write_outputs(work, order, info, master, delivery, path, new_audio)
-        touched = sorted({i for r in records if r["outcome"] == "fixed" for i in r["touched_frames"]})
-        preservation = _check_preservation(original, master, order, set(touched), info, tmp)
+        write_outputs(repaired, info, master, delivery, path, new_audio)
+        preservation = _check_preservation(hashes, master, order, touched, info)
         _comparison(original, work, records, out / "comparison.jpg")
         extras_missing = []
         try:  # a convenience for the user: its failure must not lose the audit of a finished repair
@@ -243,7 +279,7 @@ def _verdict(records: list[dict], preservation: dict) -> str:
     return "repaired" if all(r["outcome"] == "fixed" for r in records) else "partially_repaired"
 
 
-def _apply_and_verify(original: FrameStore, work: FrameStore, approved: list[dict], methods: dict[str, str],
+def _apply_and_verify(work: FrameStore, sig: Signals, approved: list[dict], methods: dict[str, str],
                       shots: list[tuple[int, int]], audio: np.ndarray | None, info: VideoInfo) -> list[dict]:
     records: list[dict] = []
     frame_jobs: list[tuple[dict, Finding, str]] = []
@@ -253,22 +289,23 @@ def _apply_and_verify(original: FrameStore, work: FrameStore, approved: list[dic
         if method in FRAME_METHODS:
             frame_jobs.append((item, f, method))
         elif method == "audio_shift":
-            records.append(_audio_record(item, f, work, audio, info))
+            records.append(_audio_record(f, sig, audio, info))
         elif method == "cut":
             records.append(_cut_record(f, work))
     for item, f, method in sorted(frame_jobs, key=lambda j: j[1].start):
         before = _metric(work, f.start, f.end, f.defect)
-        reach = max(16, f.end - f.start, 6)  # retime_bridge re-spaces up to max(span, 6) frames on each side
-        saved = {i: work.raw(i).copy() for i in range(max(0, f.start - reach), min(work.count, f.end + reach))}
+        saved = {i: work.raw(i).copy() for i in range(max(0, f.start - _reach(f)), min(work.count, f.end + _reach(f)))}
         result: RepairResult = apply_frame_repair(work, f, method, shots)
         after = _metric(work, f.start, f.end, f.defect)
-        remaining, _, _ = diagnose_frames(work, None, None, info.fps_float)
+        update_signals(sig, {i: work.planes(i) for i in result.touched})
+        remaining, _ = diagnose_frames(sig, None, None, info.fps_float)
         still = [x.id for x in remaining if x.defect == f.defect and _overlaps(x, f.start, f.end)]
         improved = after < before
         keep = improved and not still and bool(result.touched)
         if not keep:
             for i, frame in saved.items():
-                work.data[i] = frame
+                work.put(i, frame)
+            update_signals(sig, {i: work.planes(i) for i in result.touched})
         records.append({
             "id": f.id, "defect": f.defect, "method": method,
             "level": 0 if method == "retime_bridge" else 1,
@@ -301,7 +338,7 @@ def _cut_record(f: Finding, work: FrameStore) -> dict:
     return record
 
 
-def _audio_record(item: dict, f: Finding, work: FrameStore, audio: np.ndarray | None, info: VideoInfo) -> dict:
+def _audio_record(f: Finding, sig: Signals, audio: np.ndarray | None, info: VideoInfo) -> dict:
     offset = float(f.params.get("offset_seconds", 0.0))
     record = {"id": f.id, "defect": f.defect, "method": "audio_shift", "level": 1, "outcome": "reverted",
               "touched_frames": [], "removed_frames": [], "start_frame": f.start, "end_frame": f.end,
@@ -310,7 +347,7 @@ def _audio_record(item: dict, f: Finding, work: FrameStore, audio: np.ndarray | 
         record["note"] = "no audio stream"
         return record
     shifted = shift_audio(audio, offset, int(info.sample_rate))
-    remaining, _, _ = diagnose_frames(work, shifted, info.sample_rate, info.fps_float)
+    remaining, _ = diagnose_frames(sig, shifted, info.sample_rate, info.fps_float)
     still = [x for x in remaining if x.defect == "audio_offset"]
     record["check"] = {"offset_still_detected": bool(still)}
     if not still:
@@ -318,27 +355,30 @@ def _audio_record(item: dict, f: Finding, work: FrameStore, audio: np.ndarray | 
     return record
 
 
-def _check_preservation(original: FrameStore, master: Path, order: list[int], touched: set[int],
-                        info: VideoInfo, tmp: Path) -> dict:
+def _frame_hash(frame: np.ndarray) -> bytes:
+    return hashlib.blake2b(frame, digest_size=16).digest()
+
+
+def _check_preservation(hashes: list[bytes], master: Path, order: list[int], touched: set[int], info: VideoInfo) -> dict:
     """Decode the written master and compare every untouched frame to the decoded input."""
-    decoded = decode(master, tmp / "master.yuv", info)
+    decoded = [_frame_hash(f) for f in stream_frames(master, (info.width, info.height), info)]
     expected = len(order)
     mismatched, compared = [], 0
-    for out_index, src in enumerate(order[: decoded.count]):
+    for out_index, src in enumerate(order[: len(decoded)]):
         if src in touched:
             continue
         compared += 1
-        if not np.array_equal(decoded.raw(out_index), original.raw(src)):
+        if decoded[out_index] != hashes[src]:
             mismatched.append(src)
     return {
         "reference": "decoded input (yuv420p) vs decoded lossless master",
-        "output_frames": decoded.count,
+        "output_frames": len(decoded),
         "expected_output_frames": expected,
         "frames_changed_by_repair": len(touched),
-        "frames_removed": original.count - expected,
+        "frames_removed": len(hashes) - expected,
         "untouched_frames_compared": compared,
         "untouched_frames_identical": compared - len(mismatched),
-        "all_untouched_identical": not mismatched and decoded.count == expected,
+        "all_untouched_identical": not mismatched and len(decoded) == expected,
         "mismatched_frames": mismatched[:20],
         "note": "repaired.mp4 is a lossy H.264 delivery copy; the bit-exact guarantee applies to the lossless master.",
     }

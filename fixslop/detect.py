@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 
 import numpy as np
 
-from .media import FrameStore
+Planes = tuple[np.ndarray, np.ndarray, np.ndarray]  # Y, U, V
 
 AUTO_CONFIDENCE = 0.80
 MAX_BAD_SEGMENT = 12
@@ -120,24 +121,50 @@ def _grid(plane: np.ndarray, rows: int = 9, cols: int = 16) -> np.ndarray:
     return (total / area).astype(np.float32)
 
 
-def compute_signals(store: FrameStore) -> Signals:
-    n = store.count
-    first = _downscale(store.y(0))
-    small = np.empty((n, *first.shape), dtype=np.float32)
-    means = np.empty((n, 3), dtype=np.float32)
-    grid = np.empty((n, 9, 16, 3), dtype=np.float32)
-    for i in range(n):
-        y, u, v = store.y(i), store.u(i), store.v(i)
-        small[i] = _downscale(y)
-        means[i] = (y.mean(), u.mean(), v.mean())
-        grid[i, ..., 0], grid[i, ..., 1], grid[i, ..., 2] = _grid(y), _grid(u), _grid(v)
-    stds = small.std(axis=(1, 2))
-    diff = np.zeros(n, dtype=np.float32)
-    corr = np.ones(n, dtype=np.float32)
-    for i in range(1, n):
-        diff[i] = float(np.abs(small[i] - small[i - 1]).mean())
-        corr[i] = ncc(small[i - 1], small[i])
-    return Signals(n, small, means, stds, diff, corr, grid)
+def compute_signals(frames: Iterable[Planes], expected: int = 0) -> Signals:
+    """Signals of a film read once, in order. `expected` frames sizes the arrays; it may be wrong."""
+    n = 0
+    small = means = grid = None
+    for y, u, v in frames:
+        if small is None:
+            room = max(expected, 256)
+            small = np.empty((room, *_downscale(y).shape), dtype=np.float32)
+            means = np.empty((room, 3), dtype=np.float32)
+            grid = np.empty((room, 9, 16, 3), dtype=np.float32)
+        elif n == len(small):
+            small, means, grid = (np.concatenate([x, np.empty_like(x)]) for x in (small, means, grid))
+        _measure(small, means, grid, n, (y, u, v))
+        n += 1
+    if small is None:
+        raise ValueError("no frames")
+    sig = Signals(n, small[:n], means[:n], np.empty(n, dtype=np.float32), np.zeros(n, dtype=np.float32),
+                  np.ones(n, dtype=np.float32), grid[:n])
+    _compare(sig, range(n))
+    return sig
+
+
+def update_signals(sig: Signals, frames: dict[int, Planes]) -> None:
+    """Measure again the frames that changed; the result equals reading the whole film again."""
+    for i, planes in frames.items():
+        _measure(sig.small, sig.means, sig.grid, i, planes)
+    _compare(sig, frames)
+
+
+def _measure(small: np.ndarray, means: np.ndarray, grid: np.ndarray, i: int, planes: Planes) -> None:
+    small[i] = _downscale(planes[0])
+    means[i] = [p.mean() for p in planes]
+    for k, plane in enumerate(planes):
+        grid[i, ..., k] = _grid(plane)
+
+
+def _compare(sig: Signals, changed: Iterable[int]) -> None:
+    changed = set(changed)
+    for i in changed:
+        sig.stds[i] = sig.small[i : i + 1].std(axis=(1, 2))[0]
+    for i in changed | {i + 1 for i in changed}:
+        if 0 < i < sig.n:
+            sig.diff[i] = float(np.abs(sig.small[i] - sig.small[i - 1]).mean())
+            sig.ncc[i] = ncc(sig.small[i - 1], sig.small[i])
 
 
 def _local_median(x: np.ndarray, i: int, radius: int = 8, exclude: int = 1) -> float:
@@ -519,10 +546,8 @@ def _corr_at(vis: np.ndarray, aud: np.ndarray, lag: int) -> float:
     return 2 * hit_v * hit_a / max(hit_v + hit_a, 1e-6)
 
 
-def diagnose_frames(store: FrameStore, audio: np.ndarray | None, sample_rate: int | None, fps: float,
-                    sig: Signals | None = None, known_cuts: list[int] | None = None,
-                    ) -> tuple[list[Finding], list[tuple[int, int]], Signals]:
-    sig = sig or compute_signals(store)
+def diagnose_frames(sig: Signals, audio: np.ndarray | None, sample_rate: int | None, fps: float,
+                    known_cuts: list[int] | None = None) -> tuple[list[Finding], list[tuple[int, int]]]:
     bad, cuts = detect_bad_segments(sig, find_spikes(sig), find_structure_breaks(sig))
     if known_cuts:
         # A glitch is "content breaks, then returns". Across a real cut nothing can return:
@@ -548,4 +573,4 @@ def diagnose_frames(store: FrameStore, audio: np.ndarray | None, sample_rate: in
     findings = sorted(bad + luma + color + dropped + offset, key=lambda f: (f.start, f.defect))
     for number, finding in enumerate(findings, 1):
         finding.id = f"F{number:03d}"
-    return findings, shots, sig
+    return findings, shots
