@@ -45,12 +45,17 @@ CUT、TRIM、STRETCH、REGEN 可能改变时长。出菜单时写明：
 | 检查 | 含义 |
 |---|---|
 | `frame_count` | 母版帧数等于 `edits.json` 计算出的帧数 |
+| `master_timing` | 母版帧数和每帧显示时间戳符合计划帧率，没有重复时间戳或累积偏移 |
+| `delivery_timing` | 指定 `delivery` 时，另行按显示顺序解码交付版，逐帧检查帧数和时间戳。缺文件也会失败 |
+| `outside_mask_unchanged` | 无损母版每个遮罩外的亮度像素一致，色度按 2×2 共享块检查 |
 | `kept_frames` | 每个 `src` 段的每一帧和原片对应帧逐帧一致（解码后的帧哈希） |
 | `protected_region` | 每个 `protect` 框里的像素和原片 `covers` 对应帧一致 |
 | `audio_identical` | `audio: "original"` 时，母版音频和原片解码后的采样完全一致 |
 | `audio_follows_edits` | `audio: "follow"` 时，每段音频都和原片在 `audio_from` 位置的采样一致，只有接缝处的淡入淡出不同 |
 
-`verify` 只证明“没改的没变”。**修得好不好它不管**，下面的人工复检必须做。
+`render` 在替换已有成片前会核对两份文件的帧数和显示时间戳。时间戳允许容器最小时间单位的一半舍入误差。交付版经过有损视频编码，像素一致性校验针对无损母版。原音轨是 AAC、选择 `original` 并导出 MP4 时，优先复制原音轨并比对解码后的采样。无法原样保留时从母版重新编码音频。`audio_identical` 只证明母版音频一致。
+
+修过的地方是否更好，仍须按下面的流程复检。
 
 ## 人工复检
 

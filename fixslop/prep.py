@@ -54,6 +54,10 @@ def prep(input_path: str | Path, out_dir: str | Path, context: str = "", roi: li
         if do_look:
             try:
                 got["look"] = look(src, out / "look", scan_json)
+                failed = got["look"].get("failed_frames", [])
+                if failed:
+                    got["look_error"] = (f"{len(failed)} sampled frames failed, first failure at "
+                                         f"f{failed[0]['frame']} ({failed[0]['error']})")
             except Exception as exc:  # noqa: BLE001
                 got["look_error"] = f"{type(exc).__name__}: {exc}"
         if do_listen:
@@ -100,15 +104,20 @@ def prep(input_path: str | Path, out_dir: str | Path, context: str = "", roi: li
         for d in lk.get(kind, []):
             subjects.setdefault(d["shot"], set()).add(kind)
     for t in lk.get("text", []):
-        if t.get("shot"):
-            subjects.setdefault(t["shot"], set()).add("text")
+        for shot in s["shots"]:
+            if t["first_frame"] <= shot["end_frame"] and t["last_frame"] >= shot["start_frame"]:
+                subjects.setdefault(shot["id"], set()).add("text")
+    shot_ids = [x["id"] for x in s["shots"]]
+    incomplete = lk.get("shots_incomplete", []) if lk else shot_ids
     cost = {**s.get("image_cost", {}), **{f"look_{k}": v for k, v in (lk.get("image_cost") or {}).items()}}
     report = {
         "schema": PREP_SCHEMA, "input": str(src), "seconds": s["input"]["seconds"], "shots": len(s["shots"]),
+        "variable_frame_rate": s["input"].get("variable_frame_rate", False),
         "ran": sorted(results), "skipped": skipped, "errors": errors,
-        "speech": bool(ls.get("segments")),
+        "speech": bool(ls.get("segments")) if ls or not s["input"]["has_audio"] else None,
         "shot_subjects": {k: sorted(v) for k, v in subjects.items()},
-        "shots_without_detected_subjects": [x["id"] for x in s["shots"] if x["id"] not in subjects],
+        "shots_incomplete": incomplete,
+        "shots_without_detected_subjects": [k for k in shot_ids if k not in subjects and k not in incomplete],
         "leads": leads, "image_cost": cost,
         "files": {"scan": "scan.json", "tech": "tech/report.json" if "diagnose" in results else None,
                   "look": "look/look.json" if lk else None, "transcript": "transcript.json" if ls else None},

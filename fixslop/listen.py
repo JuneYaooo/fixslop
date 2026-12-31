@@ -178,7 +178,13 @@ def listen(input_path: str | Path, out_dir: str | Path, model: str = "base", lan
     if not info.has_audio:
         raise MediaError("no audio track")
     fps = float(info.fps)
-    shots = json.loads(Path(scan_json).read_text(encoding="utf-8"))["shots"] if scan_json else []
+    scan = json.loads(Path(scan_json).read_text(encoding="utf-8")) if scan_json else {}
+    shots = scan.get("shots", [])
+    n = len(info.frame_times) - 1 if info.frame_times else scan.get("input", {}).get("frames")
+    if info.frame_times:
+        for shot in shots:  # old scans may have been labelled with the nominal frame rate
+            shot["start_s"] = info.seconds_at(shot["start_frame"])
+            shot["end_s"] = info.seconds_at(shot["end_frame"] + 1)
 
     def shot_of(t: float) -> str | None:
         for s in shots:
@@ -209,8 +215,11 @@ def listen(input_path: str | Path, out_dir: str | Path, model: str = "base", lan
     segments = []
     for seg in raw.get("segments", []):
         a, b = float(seg["start"]), float(seg["end"])
+        first, last = info.frame_at(a), info.last_before(b)
+        if n:
+            first, last = min(first, n - 1), min(last, n - 1)
         item = {"start_s": round(a, 2), "end_s": round(b, 2),
-                "start_frame": int(a * fps), "end_frame": max(int(a * fps), int(b * fps) - 1),
+                "start_frame": first, "end_frame": max(first, last),
                 "text": seg["text"].strip()}
         if shots:
             item["shots"] = [sh["id"] for sh in shots if sh["start_s"] < b and sh["end_s"] > a] or \
@@ -227,9 +236,11 @@ def listen(input_path: str | Path, out_dir: str | Path, model: str = "base", lan
               "segments": segments,
               "note": "machine transcript: words can be misheard; use it to find lines in time, "
                       "and confirm wording against subtitles before calling anything a dialogue error"}
-    if look_json:
-        texts = json.loads(Path(look_json).read_text(encoding="utf-8"))["text"]
-        checks = subtitle_check(segments, texts, fps)
+    look = json.loads(Path(look_json).read_text(encoding="utf-8")) if look_json else None
+    if look and look.get("failed_frames"):
+        report["subtitles"] = "comparison skipped because visual detection was incomplete"
+    elif look is not None:
+        checks = subtitle_check(segments, look["text"], fps)
         missing = [c for c in checks if c["on_screen"] is None]
         spoken = [s for s in segments if len(s["text"]) >= 2]
         if spoken and len(missing) >= 0.8 * len(spoken):

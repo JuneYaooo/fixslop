@@ -21,7 +21,7 @@ import urllib.request
 from pathlib import Path
 
 from .media import MediaError, _run, probe
-from .timeline import _sec, count_frames
+from .timeline import count_frames
 
 HEAR_SCHEMA = "fixslop.hear/v1"
 GEMINI_API = "https://generativelanguage.googleapis.com"
@@ -149,7 +149,8 @@ def hear(input_path: str | Path, out_dir: str | Path, scan_json: str | Path | No
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     info = probe(src)
-    full = _sec(count_frames(src), info.fps)
+    n = count_frames(src)
+    full = info.seconds_at(n)
     if start_s is not None or end_s is not None:
         a, b = max(0.0, start_s or 0.0), min(full, end_s or full)
         clip_src = out / "hear_range.mp4"
@@ -163,7 +164,8 @@ def hear(input_path: str | Path, out_dir: str | Path, scan_json: str | Path | No
     cuts = []
     if scan_json:
         shots = json.loads(Path(scan_json).read_text(encoding="utf-8"))["shots"]
-        cuts = [round(s["start_s"] - a, 2) for s in shots[1:] if a < s["start_s"] < b]
+        times = (info.seconds_at(s["start_frame"]) if info.frame_times else s["start_s"] for s in shots[1:])
+        cuts = [round(t - a, 2) for t in times if a < t < b]
     lines = []
     if transcript_json:
         for seg in json.loads(Path(transcript_json).read_text(encoding="utf-8")).get("segments", []):
@@ -188,11 +190,10 @@ def hear(input_path: str | Path, out_dir: str | Path, scan_json: str | Path | No
         raise MediaError("set FIXSLOP_AV_MODEL to a model of your endpoint that takes video with sound")
     got = _ask_gemini(clip, prompt, fps, resolution, model) if which == "gemini" else _ask_openai(clip, prompt, model)
     ans = got["answer"]
-    fr = float(info.fps)
     for f in ans.get("findings", []):
         s0, s1 = a + float(f.get("start_s", 0)), a + float(f.get("end_s", f.get("start_s", 0)))
         f["seconds"] = [round(s0, 2), round(s1, 2)]
-        f["frames"] = [int(s0 * fr), int(s1 * fr)]
+        f["frames"] = [min(n - 1, info.frame_at(t)) for t in (s0, s1)]
         f["source"] = "hear"
     report.update({"speech": ans.get("speech"), "music": ans.get("music"), "findings": ans.get("findings", []),
                    "clean": ans.get("clean", []), "usage": got["usage"]})

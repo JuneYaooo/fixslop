@@ -27,7 +27,7 @@ from pathlib import Path
 import numpy as np
 
 from .media import MediaError, _run, probe
-from .timeline import FFV1, _fps_str, count_frames, count_packets
+from .timeline import FFV1, _require_cfr, _fps_str, count_frames, count_packets
 
 REGEN_SCHEMA = "fixslop.regen/v2"
 ADAPTER_ENV = "FIXSLOP_REGEN_CMD"
@@ -88,6 +88,7 @@ def prepare(input_path: str | Path, start: int, end: int, prompt: str, out_dir: 
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     info = probe(src)
+    _require_cfr(info, src)
     n = count_frames(src)
     s0, s1, secs = segment_for(start, end, n, float(info.fps), max_s, min_s)
     W, H = info.width, info.height

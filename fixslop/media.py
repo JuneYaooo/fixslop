@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import bisect
+import functools
 import hashlib
 import json
+import math
+import shlex
 import subprocess
 from dataclasses import dataclass
 from fractions import Fraction
@@ -36,10 +40,79 @@ class VideoInfo:
     channels: int | None
     duration: float
     variable_frame_rate: bool = False
+    # Only stored for irregular streams. Includes the end of the final frame.
+    frame_times: tuple[float, ...] = ()
+    reported_fps: Fraction | None = None
 
     @property
     def fps_float(self) -> float:
         return float(self.fps)
+
+    def seconds_at(self, frame: int) -> float:
+        if self.frame_times:
+            if not 0 <= frame < len(self.frame_times):
+                raise MediaError(f"frame {frame} is outside the presentation timeline")
+            return round(self.frame_times[frame], 3)
+        return round(float(frame / self.fps), 3)
+
+    def frame_at(self, seconds: float, *, nearest: bool = False) -> int:
+        """Frame on screen at a given time, or the nearest onset for beat markers."""
+        t = max(0.0, seconds)
+        if not self.frame_times:
+            return round(t * self.fps) if nearest else int(t * self.fps)
+        last = len(self.frame_times) - 2
+        i = min(last, bisect.bisect_right(self.frame_times, t) - 1)
+        if nearest and i < last and self.frame_times[i + 1] - t < t - self.frame_times[i]:
+            i += 1
+        return i
+
+    def last_before(self, seconds: float) -> int:
+        """Last visible frame of a half-open interval ending at seconds."""
+        if not self.frame_times:
+            return max(0, math.ceil(seconds * self.fps) - 1)
+        return max(0, min(len(self.frame_times) - 2, bisect.bisect_left(self.frame_times, seconds) - 1))
+
+
+@functools.lru_cache(maxsize=16)
+def _irregular_clock(path: str, size: int, mtime_ns: int, tick: Fraction, fps: Fraction) -> tuple[Fraction, tuple]:
+    """Check actual timestamps even when both ffprobe rates agree. Use packet PTS as a cheap
+    screen. Only decode a suspect stream, since edit lists and reordered packets can mislead.
+    The file version in the cache key keeps repeated probe calls from reading the film again."""
+    def regular(pts: list[int]) -> bool:
+        period = 1 / (tick * fps)
+        # Relative timestamps incorporate rounding of both the first and current tick.
+        return all((i == 0 or t > pts[i - 1]) and
+                   abs((t - pts[0]) * period.denominator - i * period.numerator) <= period.denominator
+                   for i, t in enumerate(pts))
+
+    cmd = ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries"]
+    raw = _run([*cmd, "packet=pts,flags", "-of", "csv=p=0", path]).stdout
+    packets = []
+    for line in raw.splitlines():
+        fields = line.split(b",", 2)
+        if len(fields) >= 2 and b"D" not in fields[1]:
+            try:
+                packets.append(int(fields[0]))
+            except ValueError:
+                break
+    else:
+        if packets and regular(sorted(packets)):
+            return fps, ()
+    frames = json.loads(_run([*cmd, "frame=best_effort_timestamp,duration", "-of", "json", path]).stdout)["frames"]
+    if len(frames) < 2:
+        return fps, ()
+    if any("best_effort_timestamp" not in row for row in frames):
+        raise MediaError("missing presentation timestamps on an irregular stream")
+    pts = [int(row["best_effort_timestamp"]) for row in frames]
+    if regular(pts):
+        return fps, ()
+    if any(a >= b for a, b in zip(pts, pts[1:])):
+        raise MediaError("non-increasing presentation timestamps, check the source timeline")
+    measured = (len(pts) - 1) / ((pts[-1] - pts[0]) * tick)
+    times = [float((t - pts[0]) * tick) for t in pts]
+    tail = int(frames[-1].get("duration") or 0)
+    times.append(times[-1] + float(tail * tick if tail > 0 else 1 / measured))
+    return measured, tuple(times)
 
 
 def probe(path: str | Path) -> VideoInfo:
@@ -52,7 +125,10 @@ def probe(path: str | Path) -> VideoInfo:
     rate = video.get("avg_frame_rate") or "0/1"
     if rate in ("0/0", "0/1"):
         rate = video.get("r_frame_rate", "0/1")
-    fps = Fraction(rate)
+    try:
+        fps = Fraction(rate)
+    except (ValueError, ZeroDivisionError) as exc:
+        raise MediaError("could not determine frame rate") from exc
     if fps <= 0:
         raise MediaError("could not determine frame rate")
     try:
@@ -60,6 +136,10 @@ def probe(path: str | Path) -> VideoInfo:
     except (ValueError, ZeroDivisionError):
         nominal = fps
     vfr = nominal > 0 and abs(float(nominal) - float(fps)) / float(fps) > 0.005
+    reported_fps = fps
+    src = Path(path).resolve()
+    stat = src.stat()
+    fps, times = _irregular_clock(str(src), stat.st_size, stat.st_mtime_ns, Fraction(video["time_base"]), fps)
     return VideoInfo(
         width=int(video["width"]),
         height=int(video["height"]),
@@ -70,7 +150,9 @@ def probe(path: str | Path) -> VideoInfo:
         sample_rate=int(audio["sample_rate"]) if audio else None,
         channels=int(audio.get("channels", 1)) if audio else None,
         duration=float(data.get("format", {}).get("duration", 0.0)),
-        variable_frame_rate=vfr,
+        variable_frame_rate=vfr or bool(times),
+        frame_times=times,
+        reported_fps=reported_fps,
     )
 
 
@@ -226,6 +308,6 @@ def cfr_hint(path, info) -> str:
     standard = {"24000/1001": 23.976, "24": 24, "25": 25, "30000/1001": 29.97, "30": 30, "50": 50,
                 "60000/1001": 59.94, "60": 60}
     rate = min(standard, key=lambda k: abs(standard[k] - float(info.fps)))
-    return (f"convert to constant frame rate first: ffmpeg -i {path} -fps_mode cfr -r {rate} -c:v libx264 -crf 12 "
-            f"-pix_fmt yuv420p -c:a copy cfr.mp4, then scan cfr.mp4 again (frame numbers change)")
+    return (f"convert to constant frame rate first: ffmpeg -n -i {shlex.quote(str(path))} -map 0:v:0 -map '0:a?' "
+            f"-fps_mode cfr -r {rate} -c:v ffv1 -c:a copy cfr.mkv, then scan cfr.mkv again (frame numbers may change)")
 

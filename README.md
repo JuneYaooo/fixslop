@@ -88,6 +88,8 @@ During motion transfer, a fully zipped puffer jacket rips open from the belly wi
 
 **Clean division of labor:** the agent handles looking, listening, comparing character/product reference sheets, and choosing strategies; `fixslop` commands handle everything that must be exact — frame indices, lossless splicing, caption restoration, and byte-level verification.
 
+**Local texture repair** · [`fixslop patch`](references/repairs.md#从原片取样修补clone) copies clean pixels from the same video onto a moving area. Mark the defect on keyframes and let FixSlop find a nearby texture, or specify the source yourself. Inspect the source and masks before rendering. No generation model is required. For a bending surface, [`fixslop warp`](references/repairs.md#随形修补warp) fits source pixels to manually marked control points, restores foreground occlusions and highlights transitions for review. With either method, [`fixslop follow`](references/repairs.md#稀疏关键帧跟踪follow) tracks motion between marked keyframes and flags frames to inspect before rendering. For a drifting patch it rechecks adjacent frames in both directions and stops if neither path is reliable.
+
 ![FixSlop workflow](docs/flow/fixslop-flow_en.svg)
 
 1. **Read-only scan**: Cuts shots and extracts overview sheets, 1-fps shot strips plus motion-peak frames, zoomed hand & face galleries, OCR text tracks, and audio beat/loudness curves.

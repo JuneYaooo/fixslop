@@ -41,7 +41,7 @@
 | T1 | 坏帧、花屏 | `diagnose` 的 glitch_frames；帧图里单帧乱码 | AUTO, CUT, SWAP |
 | T2 | 闪烁 | `diagnose` 的 flicker；连续帧亮度跳动 | AUTO, GRADE, REGEN |
 | T3 | 色跳、调色漂移 | `diagnose` 的 color_jump；同镜头首中尾颜色不同 | AUTO, GRADE |
-| T4 | 掉帧、卡顿、重复帧 | `diagnose` 的 dropped_frames（召回率低，要目视补查）；`scan` 警告 "every 5th frame repeats"（补帧抖动）或统计 `repeated_frames` | AUTO, CUT, 配方 14（补帧抖动） |
+| T4 | 掉帧、卡顿、重复帧 | 用 `diagnose` 的 dropped_frames 和 `scan` 的 `repeated_frame_indices` 回看相邻帧。近静止提示只作线索，排除刻意定格和静态局部。全画面有规律地重复且正常播放能看出顿挫时才考虑去重 | AUTO, CUT, 配方 14（补帧抖动） |
 | T5 | 片段拼接接缝、单帧跳动 | 镜头内部突然一跳，而且画面本身出错（扭曲、闪一下、内容突变）。只是景别一跳、像一次推近剪辑的，写进 `notes`。`scan` 的超短镜头警告会写明“the picture of fN shifted for a frame”（单帧跳动）；固定标题栏、字幕占大块画面时接缝不触发切点检测，看 `scan` 的“possible cuts the detector missed” | HOLD（单帧）, MORPH（接缝前后各几帧）, CUT, REGEN |
 | T6 | 后半段质量衰减 | 同一镜头尾帧明显比首帧糊或乱 | TRIM, STRETCH, REGEN |
 | T7 | 纹理蠕动 | 连续帧里草地、布料、皮肤纹理在静止区域里蠕动 | CLEAN, INPAINT, REGEN |

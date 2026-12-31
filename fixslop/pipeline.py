@@ -25,16 +25,16 @@ def _load_audio(path: Path, info: VideoInfo) -> np.ndarray | None:
     return read_audio(path, int(info.sample_rate), int(info.channels))
 
 
-def _finding_dict(f: Finding, fps: float) -> dict:
+def _finding_dict(f: Finding, info: VideoInfo) -> dict:
     return {
         "id": f.id,
         "defect": f.defect,
         "start_frame": f.start,
         "end_frame": f.end,
-        "start_seconds": round(f.start / fps, 3),
-        "end_seconds": round(f.end / fps, 3),
+        "start_seconds": info.seconds_at(f.start),
+        "end_seconds": info.seconds_at(f.end),
         "confidence": f.confidence,
-        "status": "safe_to_fix" if f.auto_ok else "needs_confirmation",
+        "status": "safe_to_fix" if f.auto_ok and not info.variable_frame_rate else "needs_confirmation",
         "proposed_repair": f.method,
         "repair_level": f.level,
         "alternatives": f.alternatives,
@@ -67,6 +67,8 @@ def diagnose(input_path: str | Path, out_dir: str | Path | None = None, scan_jso
         count = store.count
         store.close()
         del store
+    rows = [_finding_dict(f, info) for f in findings]
+    safe = sum(row["status"] == "safe_to_fix" for row in rows)
     report = {
         "schema": SCHEMA,
         "tool_version": __version__,
@@ -77,11 +79,11 @@ def diagnose(input_path: str | Path, out_dir: str | Path | None = None, scan_jso
         "shots": [{"start_frame": s, "end_frame": e} for s, e in shots],
         "policy": {"auto_fix_min_confidence": AUTO_CONFIDENCE,
                    "default_mode": "diagnose_only", "paid_models_called": False},
-        "findings": [_finding_dict(f, info.fps_float) for f in findings],
+        "findings": rows,
         "summary": {
             "total": len(findings),
-            "safe_to_fix": sum(f.auto_ok for f in findings),
-            "needs_confirmation": sum(not f.auto_ok for f in findings),
+            "safe_to_fix": safe,
+            "needs_confirmation": len(rows) - safe,
             "estimated_credits": 0,
         },
     }

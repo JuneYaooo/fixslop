@@ -14,7 +14,7 @@ import numpy as np
 from PIL import Image, ImageFilter
 
 from .media import MediaError, probe
-from .timeline import FFV1, _fps_str, _grid, _labelled, _font, _run, _sec, count_frames, count_packets
+from .timeline import FFV1, _require_cfr, _fps_str, _grid, _labelled, _font, _run, _sec, count_frames, count_packets
 
 MASK_SCHEMA = "fixslop.mask/v1"
 TRACKER = Path(__file__).parent / "native" / "sam_track.py"
@@ -43,7 +43,10 @@ def hand_prompt(image: Path, near: list[float] | None, backend: str | None = Non
     """Seed from detected hand joints (the `look` backend: Apple Vision or the portable models): points
     on the fingers keep SAM on the hand instead of the sleeve, which a box alone tends to pick."""
     from .look import detect, resolve_backend
-    hands = detect([image], backend=resolve_backend(backend))[0].get("hands", [])
+    result = detect([image], backend=resolve_backend(backend))[0]
+    if result.get("error"):
+        raise MediaError(f"hand detection failed on the seed frame ({result['error']}); give --points instead")
+    hands = result["hands"]
     if not hands:
         raise MediaError("no hand detected on the seed frame; give --points on the fingers instead")
     if near:
@@ -112,6 +115,7 @@ def mask(input_path: str | Path, start: int, end: int, out_dir: str | Path, seed
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     info = probe(src)
+    _require_cfr(info, src)
     n = count_frames(src)
     if not 0 <= start <= end < n:
         raise ValueError(f"range {start}-{end} outside source frames 0..{n - 1}")

@@ -168,9 +168,16 @@ def _require_cfr(info: VideoInfo, path="in.mp4") -> None:
 
 # ---------------------------------------------------------------- scan
 
-def scan_signals(path: str | Path, threshold: float = 6.0, roi: list[float] | None = None) -> dict:
-    """One pass on a small proxy: shot cuts (scdet), black frames (blackdetect) and frozen
-    stretches (freezedetect). Times of black and frozen spans are in seconds."""
+def _frame_digests(path: Path) -> list[str]:
+    """Read the pixel hashes from ffmpeg's framemd5, ignoring timestamps."""
+    return [line.rsplit(",", 1)[1].strip() for line in path.read_text(encoding="utf-8").splitlines()
+            if line and not line.startswith("#")]
+
+
+def scan_signals(path: str | Path, threshold: float = 6.0, roi: list[float] | None = None,
+                 *, check_repeats: bool = False) -> dict:
+    """One decode for proxy cuts, black and frozen spans (seconds), and optional exact repeats.
+    Hash all planes before scaling. A small moving subject can disappear in the grey proxy."""
     src = str(Path(path).resolve())
     info = probe(path)
     crop = _crop_expr(roi)
@@ -179,14 +186,25 @@ def scan_signals(path: str | Path, threshold: float = 6.0, roi: list[float] | No
     tw = 64
     th = max(2, round(rh * tw / max(rw, 1.0) / 2) * 2)
     with tempfile.TemporaryDirectory() as tmp:
+        branch = "split[full][proxy];[proxy]" if check_repeats else ""
+        hashes = ["-map", "[full]", "-fps_mode", "passthrough", "-f", "framemd5", "full.md5"] if check_repeats else []
         _run(["ffmpeg", "-v", "error", "-i", src, "-filter_complex",
-              f"[0:v:0]{crop}scale=320:-2,split[a][b];[a]scdet=threshold={threshold},blackdetect=d=0.04:pix_th=0.10:pic_th=0.95,"
+              f"[0:v:0]{crop}{branch}scale=320:-2,split[a][b];[a]scdet=threshold={threshold},blackdetect=d=0.04:pix_th=0.10:pic_th=0.95,"
               "freezedetect=n=0.002:d=0.4,metadata=mode=print:file=sig.txt[s];"
               f"[b]scale={tw}:{th},format=gray[t]",
-              "-map", "[s]", "-f", "null", "-", "-map", "[t]", "-fps_mode", "passthrough", "-f", "rawvideo", "thumbs.raw"],
+              "-map", "[s]", "-f", "null", "-", "-map", "[t]", "-fps_mode", "passthrough", "-f", "rawvideo", "thumbs.raw",
+              *hashes],
              cwd=tmp)
         thumbs = np.fromfile(Path(tmp) / "thumbs.raw", np.uint8)
-        thumbs = thumbs[:len(thumbs) // (tw * th) * tw * th].reshape(-1, th, tw)
+        if len(thumbs) % (tw * th):
+            raise MediaError("incomplete scan thumbnail")
+        thumbs = thumbs.reshape(-1, th, tw)
+        repeats = []
+        if check_repeats:
+            digests = _frame_digests(Path(tmp) / "full.md5")
+            if len(digests) != len(thumbs):
+                raise MediaError("frame hashes and scan thumbnails disagree on frame count")
+            repeats = [i for i in range(1, len(digests)) if digests[i] == digests[i - 1]]
         cuts, frame = [], None
         black, freeze = [], []
         for line in (Path(tmp) / "sig.txt").read_text(encoding="utf-8", errors="replace").splitlines():
@@ -202,7 +220,8 @@ def scan_signals(path: str | Path, threshold: float = 6.0, roi: list[float] | No
                 freeze.append([float(line.split("=")[1]), None])
             elif line.startswith("lavfi.freezedetect.freeze_end=") and freeze:
                 freeze[-1][1] = float(line.split("=")[1])
-    return {"cuts": sorted(set(cuts)), "black": black, "freeze": freeze, "thumbs": thumbs}
+    return {"cuts": sorted(set(cuts)), "black": black, "freeze": freeze, "thumbs": thumbs,
+            **({"repeated_frame_indices": repeats} if check_repeats else {})}
 
 
 def hidden_cuts(thumbs: np.ndarray, known: list[int]) -> list[int]:
@@ -254,7 +273,9 @@ def short_shot_kind(thumbs: np.ndarray, a: int, b: int) -> str:
             if best < 6 and best < 0.4 * plain:
                 return (f"the picture of f{nb} shifted for a frame (a jump inside one shot, not a cut): "
                         "HOLD a neighbour, repairs.md recipe 12")
-    return "very short shot: a flash frame from another shot or a bad splice (E4)"
+    if a == 0 or b == len(thumbs) - 1:
+        return "one-sided boundary at the clip edge. Check for continuous motion before calling a splice (E4)"
+    return "very short shot. Check for a deliberate transition, continuous motion or a stray frame (E4)"
 
 
 def detect_cuts(path: str | Path, threshold: float = 6.0, roi: list[float] | None = None) -> list[int]:
@@ -380,7 +401,7 @@ def audio_marks(path: str | Path, info: VideoInfo, fps: Fraction, curve: dict | 
         lo, hi = max(0, i - 5), min(len(flux), i + 6)
         if flux[i] >= flux[lo:hi].max() and flux[i] > med + 4 * mad and i - last >= 10:
             t = i * hop / sr
-            onsets.append({"t": round(t, 3), "frame": int(round(t * fps)), "strength": round(float(flux[i]) / peak_norm, 2)})
+            onsets.append({"t": round(t, 3), "frame": info.frame_at(t, nearest=True), "strength": round(float(flux[i]) / peak_norm, 2)})
             last = i
     rms = np.sqrt(np.mean(windows ** 2, axis=1)) + 1e-9
     db = 20 * np.log10(rms)
@@ -452,14 +473,16 @@ def scan(input_path: str | Path, out_dir: str | Path, threshold: float = 6.0, wi
     info = probe(src)
     pkt_n = count_packets(src)
     fps = info.fps
-    signals = scan_signals(src, threshold, roi=roi)
+    signals = scan_signals(src, threshold, roi=roi, check_repeats=True)
     thumbs = signals["thumbs"]
     n = len(thumbs) if len(thumbs) > 0 else count_frames(src)
+    if info.frame_times and len(info.frame_times) != n + 1:
+        raise MediaError("decoded frames and presentation timestamps disagree on frame count")
     remember_frames(src, n)
     tf = thumbs.astype(np.float32)
     repeat = np.zeros(len(thumbs), bool)          # repeat[i]: frame i is a copy of frame i-1
-    if len(thumbs) > 1:
-        repeat[1:] = np.abs(np.diff(tf, axis=0)).mean(axis=(1, 2)) < 0.3
+    reps = signals["repeated_frame_indices"]
+    repeat[reps] = True
     # After a repeated frame the motion step doubles, and scdet can call that a cut: keep such a
     # cut only if the picture really changed (not just moved a little further).
     raw_cuts = signals["cuts"]
@@ -481,7 +504,7 @@ def scan(input_path: str | Path, out_dir: str | Path, threshold: float = 6.0, wi
         a, b = bounds[i], bounds[i + 1] - 1
         peaks = motion_peaks_in_shot(step, a, b, fps)
         shots.append({"id": f"S{i + 1:03d}", "start_frame": a, "end_frame": b,
-                      "start_s": _sec(a, fps), "end_s": _sec(b + 1, fps), "frames": b - a + 1,
+                      "start_s": info.seconds_at(a), "end_s": info.seconds_at(b + 1), "frames": b - a + 1,
                       "motion_peaks": peaks})
     picks, detail_picks = {}, {}
     near_shot = max(2, int(round(0.3 * float(fps))))
@@ -520,7 +543,7 @@ def scan(input_path: str | Path, out_dir: str | Path, threshold: float = 6.0, wi
         for s in shots:
             peak_set = set(s["motion_peaks"])
             tiles = [_labelled(_fit(Image.open(imgs[f]).convert("RGB"), shot_w),
-                               f"{s['id']}  f{f}  {_sec(f, fps):.2f}s{' *' if f in peak_set else ''}", font)
+                               f"{s['id']}  f{f}  {info.seconds_at(f):.2f}s{' *' if f in peak_set else ''}", font)
                      for f in picks[s["id"]]]
             shot_sheets = []
             for p in range(0, len(tiles), per_shot_page):
@@ -536,7 +559,7 @@ def scan(input_path: str | Path, out_dir: str | Path, threshold: float = 6.0, wi
             for f in detail_picks[s["id"]]:
                 dest = out / "detail" / f"{s['id']}_f{f:06d}.jpg"
                 _labelled(Image.open(big[f]).convert("RGB"),
-                          f"{s['id']}  f{f}  {_sec(f, fps):.2f}s{' *' if f in peak_set else ''}",
+                          f"{s['id']}  f{f}  {info.seconds_at(f):.2f}s{' *' if f in peak_set else ''}",
                           _font(24)).save(dest, quality=90)
                 s["detail"].append(dest.relative_to(out).as_posix())
             row = [Image.open(imgs[f]).convert("RGB") for f in six[s["id"]]]
@@ -569,7 +592,7 @@ def scan(input_path: str | Path, out_dir: str | Path, threshold: float = 6.0, wi
             for i, fr in enumerate(cut_picks[p:p + per_page]):
                 c = bounds[p + i + 1]
                 row = [_labelled(_fit(Image.open(imgs[f]).convert("RGB"), cut_w),
-                                 f"{'|' if f == c else ''}f{f} {_sec(f, fps):.2f}s", font) for f in fr]
+                                 f"{'|' if f == c else ''}f{f} {info.seconds_at(f):.2f}s", font) for f in fr]
                 row += [Image.new("RGB", row[0].size)] * (4 - len(row))
                 tiles += row
             page = out / f"cuts_{p // per_page + 1:02d}.jpg"
@@ -577,12 +600,16 @@ def scan(input_path: str | Path, out_dir: str | Path, threshold: float = 6.0, wi
             cut_pages.append(page.relative_to(out).as_posix())
     curve: dict = {}
     audio = audio_marks(src, info, fps, curve)
+    for onset in audio.get("onsets", []):
+        onset["frame"] = min(onset["frame"], n - 1)
     warnings: list[str] = []
     if info.variable_frame_rate:
-        warnings.append(f"variable frame rate: frame numbers are approximate; {cfr_hint(src, info)}")
+        clock = (f"using presentation timestamps (header {info.reported_fps} fps, measured {float(fps):.4g} fps)"
+                 if info.frame_times else "frame times are approximate")
+        warnings.append(f"variable frame rate, {clock}. Before editing, {cfr_hint(src, info)}")
     if pkt_n != n:
         warnings.append(f"stream lists {pkt_n} packets, decoded {n} frames (0-{n - 1}); frame numbers follow decoded frames")
-    warnings += audio_warnings(curve, shots, fps, _sec(n, fps)) if curve else []
+    warnings += audio_warnings(curve, shots, fps, info.seconds_at(n)) if curve else []
     if info.has_audio:
         audio["loudness"] = loudness(src)
         warnings += loudness_warnings(audio["loudness"])
@@ -593,7 +620,7 @@ def scan(input_path: str | Path, out_dir: str | Path, threshold: float = 6.0, wi
         audio_sheet = audio_sheet.relative_to(out).as_posix()
     elif not info.has_audio:
         warnings.append("no audio track")
-    end_s = _sec(n, fps)
+    end_s = info.seconds_at(n)
     for a, b in signals["black"]:
         b = end_s if b is None else b
         where = "at the start" if a < 0.05 else "at the end" if b > end_s - 0.05 else "mid-video"
@@ -605,15 +632,14 @@ def scan(input_path: str | Path, out_dir: str | Path, threshold: float = 6.0, wi
         if s["frames"] <= 2:
             s["short_kind"] = short_shot_kind(thumbs, s["start_frame"], s["end_frame"])
             warnings.append(f"{s['id']} is {s['frames']} frame(s) at f{s['start_frame']}: {s['short_kind']}")
-    reps = np.nonzero(repeat)[0]
     if len(reps) >= 10 and len(reps) >= 0.1 * len(thumbs):
         gaps = np.diff(reps)
-        period = int(np.bincount(gaps).argmax()) if len(gaps) else 0
-        what = (f"1 frame in every {period} repeats ({len(reps)} of {len(thumbs)}): footage made at a lower frame rate "
-                f"and padded (e.g. 24 fps in a 30 fps file); motion judders. Fix: repairs.md recipe 14"
-                if period and (gaps == period).mean() > 0.6 else
-                f"{len(reps)} of {len(thumbs)} frames repeat the previous one: stalls or a padded frame rate (T4)")
-        warnings.append(what)
+        period = int(np.bincount(gaps).argmax())
+        scope = " in the selected region" if roi else ""
+        hint = (f"Most repeats are {period} frames apart. Check for padded cadence before using repairs.md recipe 14"
+                if period > 1 and (gaps == period).mean() > 0.6 else
+                "Check for intentional holds or visible stalls (T4)")
+        warnings.append(f"{len(reps)} of {len(thumbs)} frames match the previous frame{scope}. {hint}")
     if false_cuts:
         warnings.append(f"ignored {len(false_cuts)} cut(s) right after repeated frames that were only motion: "
                         f"{', '.join(map(str, false_cuts[:12]))}")
@@ -624,8 +650,11 @@ def scan(input_path: str | Path, out_dir: str | Path, threshold: float = 6.0, wi
     report = {
         "schema": SCAN_SCHEMA,
         "input": {"path": str(src), "sha256": sha256_file(src), "width": info.width, "height": info.height,
-                  "fps": _fps_str(fps), "frames": n, "seconds": _sec(n, fps), "pix_fmt": info.pix_fmt,
-                  "has_audio": info.has_audio},
+                  "fps": _fps_str(fps), "frames": n, "seconds": info.seconds_at(n), "pix_fmt": info.pix_fmt,
+                  "has_audio": info.has_audio, "variable_frame_rate": info.variable_frame_rate,
+                  **({"reported_fps": _fps_str(info.reported_fps), "time_source": "presentation_timestamps"}
+                     if info.frame_times else {})},
+        **({"frame_times": list(info.frame_times)} if info.frame_times else {}),
         **({"roi": [round(float(v), 4) for v in roi]} if roi else {}),
         "shots": shots,
         "overview": pages,
@@ -639,7 +668,8 @@ def scan(input_path: str | Path, out_dir: str | Path, threshold: float = 6.0, wi
             "audio": [audio_sheet] if audio_sheet else [],
             "shots": [x for s in shots for x in s.get("sheets", [s["sheet"]])],
             "detail": [x for s in shots for x in s["detail"]]}),
-        "repeated_frames": int(repeat.sum()),
+        "repeated_frames": len(reps),
+        "repeated_frame_indices": reps,
         "warnings": warnings,
     }
     (out / "scan.json").write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
@@ -746,8 +776,10 @@ def frames_sheet(input_path: str | Path, start: int, end: int, dest: str | Path,
                  width: int = 480, cols: int = 6, box: list[float] | None = None) -> Path:
     """Contact sheet of frames start..end (inclusive) with frame numbers, for precise localization."""
     info = probe(input_path)
-    if end < start or step < 1:
-        raise ValueError("need start <= end and step >= 1")
+    if start < 0 or end < start or step < 1:
+        raise ValueError("need 0 <= start <= end and step >= 1")
+    if info.frame_times and end >= len(info.frame_times) - 1:
+        raise ValueError(f"requested f{end} beyond the final frame f{len(info.frame_times) - 2}")
     wanted = list(range(start, end + 1, step))
     if wanted[-1] != end:
         wanted.append(end)
@@ -758,7 +790,7 @@ def frames_sheet(input_path: str | Path, start: int, end: int, dest: str | Path,
     with tempfile.TemporaryDirectory() as tmp:
         imgs = extract_frames(input_path, wanted, width, Path(tmp), box)
         font = _font(16)
-        tiles = [_labelled(Image.open(imgs[f]).convert("RGB"), f"f{f}  {_sec(f, info.fps):.2f}s", font) for f in wanted]
+        tiles = [_labelled(Image.open(imgs[f]).convert("RGB"), f"f{f}  {info.seconds_at(f):.2f}s", font) for f in wanted]
         _grid(tiles, cols=min(cols, len(tiles)), max_w=SHEET_SIDE).save(dest, quality=88)
     return dest
 
@@ -795,7 +827,7 @@ def compare_sheet(input_path: str | Path, items: list[tuple[int, list[float] | N
                 im = im.crop((int(x * W), int(y * H), max(int(x * W) + 2, int((x + w) * W)),
                               max(int(y * H) + 2, int((y + h) * H))))
             im = im.resize((max(1, round(im.width * height / im.height)), height), Image.LANCZOS)
-            text = f"f{f}  {_sec(f, info.fps):.2f}s" + (f"  {label}" if label else "")
+            text = f"f{f}  {info.seconds_at(f):.2f}s" + (f"  {label}" if label else "")
             tiles.append(_labelled(im, text, font))
     _grid(tiles, cols=min(cols, len(tiles)), max_w=SHEET_SIDE).save(dest, quality=90)
     return dest
@@ -909,6 +941,7 @@ def plan(edits: dict, base: Path) -> dict:
                 raise ValueError(f"{tag}: {path.name} has {have} frames but 'frames' is {frames}; "
                                  f"re-export at least {frames} frames, or set frames to {have} and shorten covers")
             fi = probe(path)
+            _require_cfr(fi, path)
             if abs(fi.width / fi.height - info.width / info.height) > 0.01 * info.width / info.height:
                 raise ValueError(f"{tag}: {path.name} is {fi.width}x{fi.height} but the video is {info.width}x{info.height}; "
                                  "render would stretch it. Crop or pad it to the same shape first, e.g. "
@@ -942,6 +975,7 @@ def plan(edits: dict, base: Path) -> dict:
             mpath = _resolve(base, spec["file"])
             if not mpath.exists():
                 raise ValueError(f"{tag}: mask not found: {mpath}")
+            _require_cfr(probe(mpath), mpath)
             mframes = count_frames(mpath)
             if mframes < item["frames"]:
                 raise ValueError(f"{tag}: mask {mpath.name} has {mframes} frames, the segment needs {item['frames']}")
@@ -1246,6 +1280,54 @@ def check(edits_path: str | Path) -> dict:
     }
 
 
+def _timing_check(path: Path, frames: int, fps: Fraction, *, delivery: bool) -> dict:
+    """FFV1 is intra-only. Decode the delivery in presentation order (B frames, edit lists)."""
+    kind = "frame" if delivery else "packet"
+    check = {"check": "delivery_timing" if delivery else "master_timing", "passed": False,
+             "frames": frames, "fps": _fps_str(fps)}
+    if not path.is_file():
+        return {**check, "detail": f"missing file: {path}"}
+    try:
+        data = json.loads(_run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+                                f"{kind}=pts:stream=time_base", "-of", "json", str(path)]).stdout)
+        tick = Fraction(data["streams"][0]["time_base"])
+        period = 1 / (fps * tick)
+        rows = data.get(kind + "s", [])
+        check["observed"] = len(rows)
+        if len(rows) != frames:
+            return {**check, "detail": f"expected {frames} frames, got {len(rows)}"}
+        previous = -1
+        for i, entry in enumerate(rows):
+            pts = entry.get("pts")
+            # Half a container tick allows rounding in millisecond MKV without accumulating drift.
+            if pts is None or pts <= previous or 2 * abs(pts * period.denominator - i * period.numerator) > period.denominator:
+                return {**check, "detail": f"invalid presentation timestamp at frame {i}: {pts}",
+                        "first_mismatch_out_frame": i}
+            previous = pts
+    except (MediaError, IndexError, ValueError, KeyError, ZeroDivisionError) as exc:
+        return {**check, "detail": f"cannot inspect presentation timestamps: {exc}"}
+    return {**check, "passed": True}
+
+
+def _encode_delivery(master: Path, target: Path, p: dict) -> None:
+    info = p["info"]
+    rate = _fps_str(info.fps)
+    cmd = ["ffmpeg", "-v", "error", "-y", "-i", str(master)]
+    video = ["-map", "0:v:0", "-vf", f"settb=1/({rate}),setpts=N", "-r", rate, "-fps_mode", "cfr",
+             "-c:v", "libx264", "-crf", "16", "-preset", "medium", "-pix_fmt", "yuv420p"]
+    end = ["-movflags", "+faststart", str(target)]
+    # Preserve the original AAC in MP4 where the container can retain its encoder delay.
+    if p["audio"] == "original" and info.audio_codec == "aac" and target.suffix.lower() == ".mp4":
+        try:
+            _run(cmd + ["-i", str(p["source"])] + video + ["-map", "1:a:0", "-c:a", "copy"] + end)
+            sr, ch = info.sample_rate, info.channels
+            if np.array_equal(_read_pcm(target, sr, ch), _read_pcm(master, sr, ch)):
+                return
+        except MediaError:
+            pass  # Fall back to encoding from the master, as for incompatible source audio.
+    _run(cmd + video + ["-map", "0:a?", "-c:a", "aac", "-b:a", "192k"] + end)
+
+
 def render(edits_path: str | Path, keep_work: bool = False) -> dict:
     edits, base = load_edits(edits_path)
     p = plan(edits, base)
@@ -1289,16 +1371,25 @@ def render(edits_path: str | Path, keep_work: bool = False) -> dict:
         # Build into the work folder and move into place only once checked: a failed render must not leave a
         # broken file under the name an earlier, verified master had.
         new_master = work / f"new{master.suffix}"
-        _run(cmd + [str(new_master)])
+        # The final packet of a split MKV can have no duration. Concat then starts the next
+        # piece on that same PTS. Re-clock the intra-only video by global packet number,
+        # retaining stream copy and rounding each timestamp independently at fractional rates.
+        step = f"{info.fps.denominator}/({info.fps.numerator}*TB)"
+        clock = f"setts=ts=round(N*{step}):duration=round((N+1)*{step})-round(N*{step})"
+        _run(cmd + ["-bsf:v", clock, str(new_master)])
         got = count_packets(new_master)
         if got != p["output_frames"]:
             raise MediaError(f"master has {got} frames, edits imply {p['output_frames']}; not delivering")
+        timing = _timing_check(new_master, got, info.fps, delivery=False)
+        if not timing["passed"]:
+            raise MediaError(f"master: {timing['detail']}; not delivering")
         delivery = p["delivery"]
         new_delivery = work / f"new_delivery{delivery.suffix}" if delivery else None
         if delivery:
-            _run(["ffmpeg", "-v", "error", "-y", "-i", str(new_master), "-map", "0:v", "-map", "0:a?",
-                  "-c:v", "libx264", "-crf", "16", "-preset", "medium", "-pix_fmt", "yuv420p",
-                  "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(new_delivery)])
+            _encode_delivery(new_master, new_delivery, p)
+            timing = _timing_check(new_delivery, got, info.fps, delivery=True)
+            if not timing["passed"]:
+                raise MediaError(f"delivery: {timing['detail']}; not delivering")
         if delivery:  # delivery first: if moving it fails, the old master and its records still match
             delivery.parent.mkdir(parents=True, exist_ok=True)
             shutil.move(str(new_delivery), str(delivery))
@@ -1345,15 +1436,13 @@ def _decode_pass(path: Path, crops: list[tuple[int, int, tuple[int, int, int, in
                 outs += ["-map", f"[o{i}]", "-fps_mode", "passthrough", "-f", "framemd5", str(t / f"c{i}.md5")]
         _run(["ffmpeg", "-v", "error", "-y", "-i", str(path), "-filter_complex", ";".join(graph), *outs])
 
-        def md5s(f: Path) -> list[str]:
-            return [ln.rsplit(",", 1)[1].strip() for ln in f.read_text(encoding="utf-8").splitlines() if ln and not ln.startswith("#")]
         results = []
         for i, (a, b, (x, y, w, h), mode) in enumerate(crops):
             if mode == "text":
                 results.append(np.fromfile(t / f"c{i}.raw", np.uint8).reshape(-1, h, w))
             else:
-                results.append(md5s(t / f"c{i}.md5"))
-        return md5s(t / "full.md5"), results
+                results.append(_frame_digests(t / f"c{i}.md5"))
+        return _frame_digests(t / "full.md5"), results
 
 
 def _raw_frames(path: Path, a: int, count: int, w: int, h: int, fmt: str):
@@ -1416,7 +1505,10 @@ def verify(edits_path: str | Path) -> dict:
         fs = pool.submit(_decode_pass, p["source"], src_crops)
         fo = pool.submit(_decode_pass, master, out_crops)
         (src_md5, src_res), (out_md5, out_res) = fs.result(), fo.result()
-    checks, ok = [], True
+    checks = [_timing_check(master, p["output_frames"], info.fps, delivery=False)]
+    if p["delivery"]:
+        checks.append(_timing_check(p["delivery"], p["output_frames"], info.fps, delivery=True))
+    ok = all(c["passed"] for c in checks)
     if len(out_md5) != p["output_frames"]:
         ok = False
         checks.append({"check": "frame_count", "passed": False,

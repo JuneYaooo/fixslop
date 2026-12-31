@@ -33,7 +33,8 @@ L = {
         "checks": {"kept_frames": "没改的帧和原片逐帧一致", "outside_mask_unchanged": "改动段遮罩外的像素不变",
                    "protected_region": "保护区域（花字、字幕）不变", "audio_identical": "音频和原片一致",
                    "audio_follows_edits": "音频跟着剪辑走", "audio_matches_file": "音频是指定的新音轨",
-                   "frame_count": "帧数"},
+                   "frame_count": "帧数", "master_timing": "母版帧数和显示时间戳",
+                   "delivery_timing": "交付版解码帧数和显示时间戳"},
         "nc": {"whether the repair looks right": "改过的地方好不好看：靠上面的盲评",
                "whether cuts land on the beat": "剪切点是否卡在节拍或句间：要人听一遍"},
         "s_left": "没修的和剩余风险", "left": "没修的问题", "risks": "剩余风险",
@@ -57,7 +58,8 @@ L = {
         "checks": {"kept_frames": "Untouched frames identical to the original", "outside_mask_unchanged": "Pixels outside the mask unchanged",
                    "protected_region": "Protected regions (captions, text) unchanged", "audio_identical": "Audio identical to the original",
                    "audio_follows_edits": "Audio follows the edits", "audio_matches_file": "Audio is the given new track",
-                   "frame_count": "Frame count"},
+                   "frame_count": "Frame count", "master_timing": "Master frame count and presentation timestamps",
+                   "delivery_timing": "Decoded delivery frame count and presentation timestamps"},
         "nc": {"whether the repair looks right": "Whether the repair looks right: see the blind review above",
                "whether cuts land on the beat": "Whether cuts land on the beat or between lines: needs a listen"},
         "s_left": "Not repaired, and remaining risks", "left": "Not repaired", "risks": "Remaining risks",
@@ -310,6 +312,8 @@ def build_accept(accept_json: str | Path, out: str | Path | None = None, lang: s
     for c in verify.get("checks", []):
         label = t["checks"].get(c.get("check"), c.get("check"))
         detail = f"{c['identical']}/{c['frames']}" if "identical" in c and "frames" in c else ""
+        if "observed" in c:
+            detail = f"{c['observed']}/{c['frames']}"
         rng = c.get("out") or c.get("covers")
         where = f"f{rng[0]}–{rng[1]}" if rng else ""
         rows.append(f"<tr><td>{_e(label)}</td><td class=\"mono\">{_e(where)}</td><td class=\"mono\">{_e(detail)}</td>"

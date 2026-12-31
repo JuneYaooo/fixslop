@@ -78,11 +78,22 @@ def run_vision(images: list[Path], languages: str = DEFAULT_LANGUAGES) -> list[d
 
 
 def detect(images: list[Path], languages: str = DEFAULT_LANGUAGES, backend: str = "auto") -> list[dict]:
-    """Text, hands (with joints), faces, human bodies and animals for each image, from either backend."""
+    """One result per input in order. Keep failed requests distinct from empty detections."""
     if resolve_backend(backend) == "vision":
-        return run_vision(images, languages)
-    from .portable_look import run_portable
-    return _clip_boxes(run_portable(images))
+        results = run_vision(images, languages)
+    else:
+        from .portable_look import run_portable
+        results = _clip_boxes(run_portable(images))
+    by_path = {}
+    for row in results:
+        path = row.get("image")
+        if path in by_path:
+            by_path[path] = {"image": path, "error": "duplicate detection result"}
+        elif not row.get("error") and not all(isinstance(row.get(k), list) for k in ("text", "hands", "faces")):
+            by_path[path] = {"image": path, "error": "incomplete detection result"}
+        else:
+            by_path[path] = row
+    return [by_path.get(str(p), {"image": str(p), "error": "missing detection result"}) for p in images]
 
 
 def _clip_boxes(results: list[dict]) -> list[dict]:
@@ -236,7 +247,7 @@ def is_blurred(im: Image.Image, box: list[float]) -> bool:
     return ref > 0 and sharpness(crop) < 0.45 * ref
 
 
-def _gallery(kind: str, items: list[tuple[int, str, list[float], Path]], out: Path, fps) -> list[str]:
+def _gallery(kind: str, items: list[tuple[int, str, list[float], Path]], out: Path, info) -> list[str]:
     """Each tile is the whole frame with the detection boxed, next to the zoom. The zoom is for finding
     the spot; whether something is wrong is judged on the whole frame at normal size. 24 tiles (4 x 6) a page,
     sized so a page is one model image that is not shrunk."""
@@ -262,7 +273,7 @@ def _gallery(kind: str, items: list[tuple[int, str, list[float], Path]], out: Pa
         canvas.paste(whole, ((tile - whole.width) // 2, (tile - whole.height) // 2))
         canvas.paste(crop, (tile + 4 + (tile - crop.width) // 2, (tile - crop.height) // 2))
         blur = " BLURRED" if is_blurred(im, box) else ""
-        tiles.append(_labelled(canvas, f"{shot} f{f} {_sec(f, fps):.2f}s [{x:.2f},{y:.2f}]{blur}", font))
+        tiles.append(_labelled(canvas, f"{shot} f{f} {info.seconds_at(f):.2f}s [{x:.2f},{y:.2f}]{blur}", font))
     pages = []
     for p in range(0, len(tiles), 24):
         page = out / f"{kind}_{p // 24 + 1:02d}.jpg"
@@ -332,12 +343,16 @@ def pick_languages(images: list[Path], backend: str = "vision") -> str:
     probe_imgs = images[:: max(1, len(images) // 8)][:8]
     score = {}
     for langs in ("zh-Hans,en-US", "ja-JP,en-US", "ko-KR,en-US"):
-        score[langs] = sum(t.get("conf", 0) * len(t["text"]) for r in run_vision(probe_imgs, langs)
-                           for t in r.get("text", []))
+        rows = detect(probe_imgs, langs, backend)
+        if any(not r.get("error") for r in rows):
+            score[langs] = sum(t.get("conf", 0) * len(t["text"]) for r in rows if not r.get("error")
+                               for t in r["text"])
+    if not score:
+        return DEFAULT_LANGUAGES  # the main pass will report the affected frame numbers
     best = max(score, key=score.get)
-    if best != "zh-Hans,en-US" and score[best] >= 40 and score[best] >= 1.5 * score["zh-Hans,en-US"]:
+    if DEFAULT_LANGUAGES not in score or (score[best] >= 40 and score[best] >= 1.5 * score[DEFAULT_LANGUAGES]):
         return best
-    return "zh-Hans,en-US"
+    return DEFAULT_LANGUAGES
 
 
 def _remap_roi(det: dict, roi: list[float]) -> dict:
@@ -483,11 +498,22 @@ def look(input_path: str | Path, out_dir: str | Path, scan_json: str | Path | No
         if languages == "auto":
             languages = pick_languages([vision_imgs[f] for f in vision_grid], backend)
         results = detect([vision_imgs[f] for f in frames], languages, backend)
-        by_path = {r["image"]: (_remap_roi(r, roi) if roi else r) for r in results}
-        dets = {f: by_path.get(str(vision_imgs[f]), {}) for f in frames}
-        runs = text_runs(frames, dets)
+        failed = [{"frame": f, "shot": shot_of(f), "error": row["error"]}
+                  for f, row in zip(frames, results, strict=True) if row.get("error")]
+        dets = {f: (_remap_roi(row, roi) if roi else row)
+                for f, row in zip(frames, results) if not row.get("error")}
+        if not dets:
+            reason = f"f{failed[0]['frame']} ({failed[0]['error']})" if failed else "no frames sampled"
+            raise MediaError(f"{backend} failed on all {len(frames)} sampled frames, first failure at {reason}")
+        # Never infer a caption boundary from a failed read or span a gap with a text run.
+        runs = text_runs(frames, {f: dets.get(f, {}) for f in frames})
         caption_issues = caption_cut_issues(cuts, dets, fps=float(fps))
+        vision_grid = [f for f in vision_grid if f in dets]
+        checked = {shot_of(f) for f in vision_grid} - {r["shot"] for r in failed}
         interactions = interaction_windows(vision_grid, dets, shots, fps, step)
+        if info.frame_times:
+            for window in interactions:
+                window["seconds"] = [info.seconds_at(f) for f in window["frames"]]
         galleries, counts, found = {}, {}, {}
         for kind in ("hands", "faces"):
             kept: list[tuple[int, str, list[float], Path]] = []
@@ -501,7 +527,7 @@ def look(input_path: str | Path, out_dir: str | Path, scan_json: str | Path | No
             counts[kind] = len(kept)
             found[kind] = [{"frame": f, "shot": shot, "box": box,
                             "blurred": is_blurred(Image.open(img).convert("RGB"), box)} for f, shot, box, img in kept]
-            galleries[kind] = _gallery(kind, kept, out, fps) if kept else []
+            galleries[kind] = _gallery(kind, kept, out, info) if kept else []
         blur_cache: dict[tuple, bool] = {}
 
         def blurred(f: int, box: list[float]) -> bool:
@@ -522,9 +548,11 @@ def look(input_path: str | Path, out_dir: str | Path, scan_json: str | Path | No
         "sampled_every_s": every,
         "backend": backend,
         "ocr_languages": languages,
-        "frames_examined": len(frames),
-        "text": [{**r, "shot": shot_of(r["first_frame"]), "first_s": _sec(r["first_frame"], fps),
-                  "last_s": _sec(r["last_frame"], fps)} for r in runs],
+        "frames_examined": len(dets),
+        "failed_frames": failed,
+        "shots_incomplete": [s["id"] for s in shots if s["id"] not in checked],
+        "text": [{**r, "shot": shot_of(r["first_frame"]), "first_s": info.seconds_at(r["first_frame"]),
+                  "last_s": info.seconds_at(r["last_frame"])} for r in runs],
         "caption_cut_issues": caption_issues,
         "interaction_windows": interactions,
         "hands": found["hands"],

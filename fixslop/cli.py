@@ -117,6 +117,25 @@ def build_parser() -> argparse.ArgumentParser:
     ck.add_argument("edits")
     ck.add_argument("--json", action="store_true")
 
+    pt = sub.add_parser("patch", help="build tracked clone patches and a masked edits.json from original pixels")
+    pt.add_argument("input")
+    pt.add_argument("--plan", required=True, help="JSON with target keys and auto, offset or donor")
+    pt.add_argument("-o", "--out", required=True, help="new candidate directory")
+
+    fw = sub.add_parser("follow", help="infer missing patch or warp keys from real motion, without editing")
+    fw.add_argument("input")
+    fw.add_argument("--plan", required=True, help="sparse patch or warp JSON")
+    fw.add_argument("--scan", help="reuse shot boundaries and potential cuts from this input's scan.json")
+    fw.add_argument("--only", type=int, help="track or layer index (zero-based)")
+    fw.add_argument("--range", help="start-end between existing keys, inclusive")
+    fw.add_argument("--radius", type=int, default=48, help="max deviation from linear guide, 1-96 pixels")
+    fw.add_argument("-o", "--out", required=True, help="new review directory")
+
+    wp = sub.add_parser("warp", help="fit original pixels to animated control meshes and build a masked edits.json")
+    wp.add_argument("input")
+    wp.add_argument("--plan", required=True, help="JSON with source grids and destination keyframes")
+    wp.add_argument("-o", "--out", required=True, help="new candidate directory")
+
     st = sub.add_parser("stretch", help="make source frames A-B into exactly M frames (slow-mo / fill), for a file segment")
     st.add_argument("input")
     st.add_argument("--range", required=True, help="source frames A-B")
@@ -287,6 +306,33 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Report: {out}")
             print(f"        {out.with_suffix('.md')}")
             return 0
+        if args.command == "follow":
+            from .follow import follow
+            span = tuple(map(int, args.range.split("-"))) if args.range is not None else None
+            data = follow(args.input, json.loads(Path(args.plan).read_text(encoding="utf-8")), args.out,
+                          only=args.only, span=span, radius=args.radius, scan=args.scan)
+            print(f"Inferred {data['filled']} keys. Review paths_*.jpg and motion.json in {args.out}.")
+            for r in data["spans"]:
+                a, b = r["range"]
+                print(f"  #{r['item']} f{a}-{b} {r['method']}: review f{r['review_frame']}")
+                decision = r.get("recovery", {})
+                if decision.get("flagged"):
+                    print(f"    Local recheck: {decision['status']}, {len(decision['flagged'])} flagged "
+                          f"transitions, max shift {decision['max_correction_px']:.1f}px. See recovery_*.jpg.")
+            print(f"Candidate plan for {data['command']}: {Path(args.out) / 'resolved.json'}")
+            return 0
+        if args.command in ("patch", "warp"):
+            if args.command == "patch":
+                from .patch import patch as build
+            else:
+                from .warp import warp as build
+            build(args.input, json.loads(Path(args.plan).read_text(encoding="utf-8")), args.out)
+            if (Path(args.out) / "seams.jpg").exists():
+                print(f"Inspect adjacent frames in {Path(args.out) / 'seams.jpg'} and review mask_*.jpg.")
+            if (Path(args.out) / "donors.json").exists():
+                print(f"Review donor locations in {Path(args.out) / 'donors.jpg'} and replay with resolved.json.")
+            print(f"Candidate: {Path(args.out) / 'edits.json'}. Review tracking, check, render, verify and blind-test.")
+            return 0
         if args.command == "stretch":
             from .stretch import stretch
             a, _, b = args.range.partition("-")
@@ -388,7 +434,12 @@ def main(argv: list[str] | None = None) -> int:
             for k in ("short_shots", "tech", "caption_cut_issues", "interaction_windows", "subtitle_check"):
                 if ld[k]:
                     print(f"{k}: {len(ld[k])}")
-            print(f"{len(ld['warnings'])} scan warnings; speech: {rep['speech']}")
+            speech = rep["speech"] if rep["speech"] is not None else "unchecked"
+            print(f"{len(ld['warnings'])} scan warnings; speech: {speech}")
+            if rep["variable_frame_rate"]:
+                print("Variable frame rate detected. See scan.json for conversion instructions and rescan before editing.")
+            if rep["shots_incomplete"]:
+                print(f"Check frames manually, visual detection incomplete in: {', '.join(rep['shots_incomplete'])}")
             if rep["shots_without_detected_subjects"]:
                 print(f"No hand, face or text detected in: {', '.join(rep['shots_without_detected_subjects'])}")
             print(rep["cost_line"])
@@ -424,6 +475,11 @@ def main(argv: list[str] | None = None) -> int:
             print(f"[{rep['backend']}] {rep['frames_examined']} frames examined; {len(rep['text'])} text runs; "
                   f"{rep['counts']['hands']} hands, {rep['counts']['faces']} faces to review"
                   + (f" (roi {rep['roi']})" if rep.get("roi") else ""))
+            if rep["shots_incomplete"]:
+                print(f"Check frames manually, visual detection incomplete in: {', '.join(rep['shots_incomplete'])}")
+            if rep["failed_frames"]:
+                first = rep["failed_frames"][0]
+                print(f"warning: {len(rep['failed_frames'])} failed frames, first at f{first['frame']} ({first['error']})")
             for i in rep["caption_cut_issues"]:
                 print(f"E13 candidate at cut {i['cut']}: {i['what']} ({i['text']!r}, frames {i['frames'][0]}-{i['frames'][1]})")
             for w in rep.get("interaction_windows", []):
@@ -494,7 +550,9 @@ def main(argv: list[str] | None = None) -> int:
                   f"{res['moved_frames']}); changed frames: {res['changed_frames']}; "
                   f"duration change {res['duration_change_s']:+.3f}s")
             for c in res["checks"]:
-                if c["check"] == "outside_mask_unchanged":
+                if c["check"] in ("master_timing", "delivery_timing") and c["passed"]:
+                    print(f"Timing ({c['check']}): {c['observed']}/{c['frames']} frames at {c['fps']} fps")
+                elif c["check"] == "outside_mask_unchanged":
                     print(f"Outside the mask, segment {c['segment']}: {c['identical']}/{c['frames']} frames identical")
                 elif c["check"] == "protected_region":
                     print(f"Protected region {c['box']} ({c['mode']}), segment {c['segment']}: "

@@ -86,6 +86,8 @@ FixSlop 是给 AI 编程 Agent 用的。打开 Claude Code、Codex 这类能跑�
 
 ## 怎么修又不伤原片的
 
+**局部纹理修补** · [`fixslop patch`](references/repairs.md#从原片取样修补clone) 从原片取干净纹理，跟着穿帮区域移动。智能体在关键帧上圈出缺陷，程序可自动寻找附近的干净纹理，也支持手动指定来源。渲染前能查看取样位置和逐帧遮罩，无需生成模型。遇到弯曲、转向的表面，可用 [`fixslop warp`](references/repairs.md#随形修补warp) 按手动标注的对应点变形，放回遮挡物，并找出值得回看的接缝。这两种修法都可先用 [`fixslop follow`](references/repairs.md#稀疏关键帧跟踪follow) 跟踪关键帧之间的运动，渲染前按提示检查容易跟偏的位置。遇到疑似漂移的修补框，程序会用相邻帧双向复查。两条轨迹都不可靠时会停止。
+
 **清晰分工：** Agent 负责看图、听声音、对照商品与角色档案并挑方案；`fixslop` 命令行只做必须精确的事——算帧号、无损拼接、贴回花字、逐字节校验。
 
 ![FixSlop 工作流程](docs/flow/fixslop-flow_zh.svg)

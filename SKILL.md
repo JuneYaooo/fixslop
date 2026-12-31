@@ -113,7 +113,9 @@ fixslop listen <video> -o <out> --scan <out>/scan.json --look <out>/look/look.js
 
 ### 2. 定位
 
-**先读 `prep.json`，再看图**：`leads` 里的接缝（`seams`）、超短镜头、技术瑕疵、字幕跨切点、手—躯干交互段、台词字幕差异都是文字，先读完；`shot_subjects` 说明每个镜头检测到了手、脸还是文字。
+**先读 `prep.json`，再看图**。先查 `errors` 和 `skipped`。对 `shots_incomplete` 里的镜头补看原帧，识别失败时不能据此判定画面里没有文字、手或脸。若 `variable_frame_rate` 为真，定位时用 `scan.json` 的时间，剪辑前按警告另存固定帧率的无损工作副本，重新扫描、核对音画并更新帧号。保留原文件。
+
+读完 `leads` 里的接缝（`seams`）、超短镜头、技术瑕疵、字幕跨切点、手—躯干交互段和台词字幕差异，再用 `shot_subjects` 查每个镜头检测到了手、脸还是文字。
 
 **先查接缝**：几乎所有 AI 视频都是多段生成拼起来的，接缝前后最容易换脸、换衣服、商品变样、扣件自己开合。按 video-types.md “做法”里“多段拼接”一行，在每个接缝和切点前后用 `compare` 并排比一次。
 
@@ -155,7 +157,7 @@ fixslop listen <video> -o <out> --scan <out>/scan.json --look <out>/look/look.js
 
 ### 4. 修复
 
-1. 需要改画面的方案，先做出替换片段（ffmpeg 配方、`fixslop regen` 付费重画，或用户的 AI 工具），帧数必须和计划一致。换素材（SWAP）时先用 `fixslop match <video> --covers A-B --within 镜头范围` 找衔接最好的片段。只改一个物体（一只手、一个道具）时先 `fixslop mask <video> --range A-B --hand`（或 `--box`、`--points`）出遮罩，**逐格看 `mask_sheet.jpg`**，再在 `edits.json` 这一段写 `mask`：遮罩外保证和原片一致。
+1. 需要改画面的方案，先做出替换片段（ffmpeg 配方、`fixslop regen` 付费重画，或用户的 AI 工具），帧数必须和计划一致。换素材（SWAP）时先用 `fixslop match <video> --covers A-B --within 镜头范围` 找衔接最好的片段。有可借用的干净纹理时，按 [CLONE](references/repairs.md#从原片取样修补clone) 用 `fixslop patch` 生成候选、遮罩和剪辑计划，在背景或面料较均匀时可自动取样，先看 `donors.jpg` 核实来源，再逐页检查 `mask_*.jpg`。原片里有完整结构，目标随动作弯曲或转向时，按 [WARP](references/repairs.md#随形修补warp) 标对应点，用 `fixslop warp` 分层修补。核对遮罩后看 `seams.jpg`，检查接缝和遮挡关系。两种修法均可先按 [FOLLOW](references/repairs.md#稀疏关键帧跟踪follow) 用 `fixslop follow` 补齐稀疏关键帧。先看 `paths_*.jpg` 和可能生成的 `recovery_*.jpg`，确认没有漂移、跨镜或遮挡错误，再把 `resolved.json` 交给对应修复命令。其他只改一个物体（一只手、一个道具）的方案先 `fixslop mask <video> --range A-B --hand`（或 `--box`、`--points`）出遮罩，**逐格看 `mask_sheet.jpg`**，再在 `edits.json` 这一段写 `mask`：遮罩外保证和原片一致。
 2. 写 `<out>/edits.json`：按输出顺序列出每一段用原片哪些帧、哪些段换成新片段、要保护的区域、音频跟随方式。
 3. `fixslop check <out>/edits.json` 预检，不出片：输出时长、每段在成片里的帧号、删掉的原片段和台词、音频接缝数、磁盘估算。报错会给出改法。有删减时把 `listen` 的转写写进 `edits.json` 的 `transcript`，预检会报出被切掉的半句台词。
 4. `fixslop render <out>/edits.json` 生成无损母版（和可选的交付版 mp4）。
@@ -183,7 +185,6 @@ fixslop listen <video> -o <out> --scan <out>/scan.json --look <out>/look/look.js
 - **干净的报告不等于干净的视频。** 说明检查了哪些类别、哪些没查（比如没有剧本就没查 R 类）。
 - **不做：** 去除平台 AI 标识或他人水印、规避平台检测、用真实人物的脸换脸、处理用户无权编辑的视频。
 - **许可证：** 接入第三方模型前看 [references/repairs.md](references/repairs.md) 的许可证表；不能商用的只能由用户自己安装使用。
-- 可变帧率的视频先转成固定帧率。
 
 ## 参考
 

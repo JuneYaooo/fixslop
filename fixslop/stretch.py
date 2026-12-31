@@ -13,7 +13,7 @@ import tempfile
 from pathlib import Path
 
 from .media import MediaError, _run, probe
-from .timeline import FFV1, count_packets
+from .timeline import FFV1, _require_cfr, count_packets
 
 
 def find_rife() -> Path | None:
@@ -31,6 +31,7 @@ def stretch(input_path: str | Path, start: int, end: int, frames: int, out: str 
     src = Path(input_path)
     out = Path(out)
     info = probe(src)
+    _require_cfr(info, src)
     fps = info.fps
     n = 2 if bridge else end - start + 1
     if start < 0 or end < start or frames < 1:

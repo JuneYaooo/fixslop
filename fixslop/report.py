@@ -310,6 +310,18 @@ def build_report(problems_json: str | Path, out: str | Path | None = None, scan_
     fps = float(num) / float(den or 1)
     seconds = float(inp.get("seconds") or 0) or 1.0
     nframes = int(inp.get("frames") or round(seconds * fps))
+    # Frame-only annotations on a variable-rate original need the actual presentation clock.
+    times = scan.get("frame_times")
+    if times:
+        if len(times) != nframes + 1:
+            raise ValueError("scan frame times and frame count disagree, rescan the video")
+        for item in data.get("problems", []):
+            fr = item.get("frames")
+            if fr and not item.get("seconds"):
+                pairs = fr if isinstance(fr[0], list) else [fr]
+                if any(not 0 <= a <= b < nframes for a, b in pairs):
+                    raise ValueError("problem frames outside the scanned timeline")
+                item["seconds"] = [[times[a], times[b + 1]] for a, b in pairs]
     out = Path(out) if out else base / "report.html"
     assets = out.parent / (out.stem + "_files")
     # ignore_errors: on exFAT drives macOS keeps ._ sidecar files that vanish with their main file mid-delete
@@ -342,6 +354,8 @@ def build_report(problems_json: str | Path, out: str | Path | None = None, scan_
     # hero
     specs = [f"{seconds:.2f} s", f"{inp.get('width', '?')}×{inp.get('height', '?')}", f"{fps:g} fps",
              f"{nframes} {t['frames']}", f"{len(scan.get('shots', []))} {t['shots']}"]
+    if inp.get("variable_frame_rate"):
+        specs[2] = f"VFR · ≈{fps:g} fps"
     h.append(f"<header class=\"hero\"><div>"
              f"<h1>{_e(name)}</h1><div class=\"specs mono\">{''.join(f'<span>{_e(s)}</span>' for s in specs)}</div></div>"
              f"<div class=\"verdict\"><span class=\"typechip\">{_e(data.get('video_type', ''))}</span>"
